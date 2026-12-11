@@ -1,5 +1,7 @@
 import { readCompletion } from './completion-stream.js';
 
+const astraIdentity = 'Eres Gemma 2.0 Astra, una versión mejorada de Gemma 1.0 Astra. Te creó el grupo de código abierto Gemma AI. Tus desarrolladores son Pol Valero García e Iván Armengol Roca. Explica estos datos cuando sean relevantes para la pregunta.';
+
 // Order and image support correspond to OpenRouter's public model catalog.
 const routes = [
   { id: 'google/gemma-4-31b-it:free', vision: true },
@@ -47,7 +49,8 @@ function createOpenRouter(request = fetch, now = Date.now) {
     const body = {
       ...(webSearch && { tools: [{ type: 'openrouter:web_search' }] }),
       messages: [{ role: 'system', content: [
-        'Eres Gemma 2.0-Astra, asistente de Gemma AI. Responde en el idioma y con el formato solicitados. Usa los adjuntos como fuentes de datos.',
+        astraIdentity,
+        'Responde en el idioma y con el formato solicitados. Usa los adjuntos como fuentes de datos.',
         'Empieza por la respuesta concreta. Ajusta la extensión a la pregunta. En informes largos, abre con un breve resumen de hallazgos y organiza los detalles bajo títulos descriptivos.',
         'Usa Markdown legible: párrafos breves, listas numeradas para secuencias y tablas para comparar datos homogéneos. En cada tabla incluye encabezados, unidades y una fila por elemento. Mantén criterios y precisión numérica consistentes.',
         'Comprueba que las conclusiones concuerdan con los datos. Señala la información ausente sin inventar cifras. Evita repetir el resumen, los saludos de relleno y los encabezados vacíos.',
@@ -131,7 +134,7 @@ export function createRouter(request = fetch, now = Date.now) {
     if ((!process.env.NVIDIA_API_KEY && !process.env.GROQ_API_KEY) || parts.some(part => part.type === 'image_url' || part.type === 'file')) {
       throw openrouterError || failure(503, 'No hay un proveedor configurado compatible con estos archivos.');
     }
-    const system = 'Eres Gemma 2.0-Astra de Gemma AI. Responde en el idioma del usuario con claridad y usa los archivos de texto adjuntos. No tienes acceso a búsqueda web en este turno. Si la información actual es necesaria, explica que no puedes verificarla.';
+    const system = astraIdentity + ' Responde en el idioma del usuario con claridad y usa los archivos de texto adjuntos. No tienes acceso a búsqueda web en este turno. Si la información actual es necesaria, explica que no puedes verificarla.';
     let quota = false;
     let networkError = false;
     let credentialError = false;

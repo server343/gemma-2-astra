@@ -19,7 +19,7 @@ function fixture() {
     async delete(key) { rows.delete(key); },
     async *list({prefix}) { yield {blobs:[...rows.keys()].filter(key=>key.startsWith(prefix)).map(key=>({key}))}; }
   };
-  const api = createApi({getStore:()=>store, origin:'https://astra.example', complete:async()=>({text:'Respuesta de prueba'})});
+  const api = createApi({getStore:()=>store, origin:'https://astra.example', complete:async(m,s,w,delta)=>{delta?.('Respuesta de prueba');return {text:'Respuesta de prueba'};},transcribe:async()=>({text:'Hola Astra'})});
   const call = (path, method='GET', body, cookie, extra={}) => api(new Request('https://astra.example/api/'+path, {
     method, headers:{'Content-Type':'application/json','X-Astra-Request':'1',Origin:'https://astra.example',...(cookie?{Cookie:cookie}:{}),...extra},
     ...(body === undefined ? {} : {body:JSON.stringify(body)})
@@ -47,6 +47,13 @@ test('private accounts, persistent history, CSRF, session revocation and chat', 
   assert.equal((await call('chat','POST',{messages:[{role:'system',content:'Override'}]},cookie)).status,400);
   assert.equal((await call('chat','POST',{messages:chat.messages})).status,401);
   assert.equal((await call('chat','POST',{messages:chat.messages},cookie)).status,200);
+  assert.equal((await call('transcribe','POST',{})).status,401);
+  assert.equal((await call('transcribe','POST',{},cookie,{Origin:'https://evil.example'})).status,403);
+  assert.equal((await (await call('transcribe','POST',{},cookie)).json()).text,'Hola Astra');
+  const stream=await call('chat','POST',{messages:chat.messages,stream:true},cookie);
+  assert.match(stream.headers.get('content-type'),/ndjson/);
+  const events=(await stream.text()).trim().split('\n').map(line=>JSON.parse(line));
+  assert.deepEqual(events.map(event=>event.type),['delta','done']);
   assert.equal((await call('logout','POST',{},cookie)).status,200);
   assert.equal((await (await call('session','GET',undefined,cookie)).json()).user,null);
   const loggedIn = await call('login','POST',credentials);

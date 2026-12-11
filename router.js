@@ -1,3 +1,5 @@
+import { readCompletion } from './completion-stream.js';
+
 // Order and image support correspond to OpenRouter's public model catalog.
 const routes = [
   { id: 'google/gemma-4-31b-it:free', vision: true },
@@ -16,8 +18,8 @@ function networkCode(error) {
   return error?.cause?.code || error?.code || error?.name || 'UNKNOWN';
 }
 
-async function providerRequest(request, url, options, provider) {
-  const timeout = AbortSignal.timeout(20_000);
+async function providerRequest(request, url, options, provider, streaming = false) {
+  const timeout = AbortSignal.timeout(streaming ? 45_000 : 20_000);
   try {
     return await request(url, { ...options, signal: AbortSignal.any([options.signal, timeout]) });
   } catch (error) {
@@ -38,7 +40,7 @@ function createOpenRouter(request = fetch, now = Date.now) {
   const cooldown = new Map();
   let accountReset = 0;
   const accountError = () => failure(429, 'OpenRouter indica que se ha alcanzado la cuota compartida de la cuenta. Inténtalo tras su restablecimiento.');
-  return async function complete(messages, signal, webSearch = false) {
+  return async function complete(messages, signal, webSearch = false, onDelta) {
     if (accountReset > now()) throw accountError();
     const parts = messages.flatMap(m => Array.isArray(m.content) ? m.content : []);
     const vision = parts.some(p => p.type === 'image_url');
@@ -63,9 +65,9 @@ function createOpenRouter(request = fetch, now = Date.now) {
       const response = await providerRequest(request, 'https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST', signal,
         headers: { Authorization: 'Bearer ' + process.env.OPENROUTER_API_KEY, 'Content-Type': 'application/json', 'X-Title': 'Gemma 2.0-Astra' },
-        body: JSON.stringify({ model: route.id, ...body })
-      }, 'OpenRouter');
-      const result = await response.json().catch(() => ({}));
+        body: JSON.stringify({ model: route.id, ...body, stream:Boolean(onDelta) })
+      }, 'OpenRouter',Boolean(onDelta));
+      const result = await readCompletion(response,onDelta,signal);
       const code = Number(result?.error?.code) || response.status;
       if (webSearch && code === 400 && /(?:does not support|unsupported|not supported).{0,70}tools?|tools?.{0,70}(?:not supported|unsupported)/i.test(result.error?.message || '')) continue;
       if (code === 429) {
@@ -116,12 +118,12 @@ const nvidiaTextModels = [
 export function createRouter(request = fetch, now = Date.now) {
   const openrouter = createOpenRouter(request, now);
   const cooldown = new Map();
-  return async (messages, signal, webSearch = false) => {
+  return async (messages, signal, webSearch = false, onDelta) => {
     let openrouterError;
     if (process.env.OPENROUTER_API_KEY) {
-      try { return await openrouter(messages, signal, webSearch); }
+      try { return await openrouter(messages, signal, webSearch, onDelta); }
       catch (error) {
-        if (signal.aborted) throw error;
+        if (signal.aborted || error.streamStarted) throw error;
         openrouterError = error;
       }
     }
@@ -141,16 +143,22 @@ export function createRouter(request = fetch, now = Date.now) {
         response = await providerRequest(request, 'https://integrate.api.nvidia.com/v1/chat/completions', {
           method:'POST', signal,
           headers:{Authorization:'Bearer ' + process.env.NVIDIA_API_KEY, 'Content-Type':'application/json'},
-          body:JSON.stringify({model, messages:[{role:'system',content:system}, ...messages.map(message => ({
+          body:JSON.stringify({model, stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
             role:message.role, content:typeof message.content === 'string' ? message.content : message.content.map(part => part.text).join('\n\n')
           }))]})
-        }, 'NVIDIA');
+        }, 'NVIDIA',Boolean(onDelta));
       } catch (error) {
-        if (signal.aborted) throw error;
+        if (signal.aborted || error.streamStarted) throw error;
         networkError = true;
         break;
       }
-      const result = await response.json().catch(() => ({}));
+      let result;
+      try { result = await readCompletion(response,onDelta,signal); }
+      catch (error) {
+        if (signal.aborted || error.streamStarted) throw error;
+        networkError = true;
+        break;
+      }
       const code = Number(result.error?.code) || response.status;
       if (code === 429) { cooldown.set(model,cooldownEnd(response.headers.get('retry-after'),now())); quota = true; continue; }
       if ([401,402,403].includes(code)) { credentialError = true; break; }
@@ -168,11 +176,11 @@ export function createRouter(request = fetch, now = Date.now) {
           const response = await providerRequest(request, 'https://api.groq.com/openai/v1/chat/completions', {
             method:'POST', signal,
             headers:{Authorization:'Bearer ' + process.env.GROQ_API_KEY, 'Content-Type':'application/json'},
-            body:JSON.stringify({model, messages:[{role:'system',content:system}, ...messages.map(message => ({
+            body:JSON.stringify({model, stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
               role:message.role, content:typeof message.content === 'string' ? message.content : message.content.map(part => part.text).join('\n\n')
             }))]})
-          }, 'Groq');
-          const result = await response.json().catch(() => ({}));
+          }, 'Groq',Boolean(onDelta));
+          const result = await readCompletion(response,onDelta,signal);
           if (response.status === 429) {
             cooldown.set('groq:' + model, cooldownEnd(response.headers.get('retry-after'),now()));
             quota = true;
@@ -183,7 +191,7 @@ export function createRouter(request = fetch, now = Date.now) {
             if (typeof text === 'string' && text.trim()) return {text, model:'Groq · ' + (result.model || model), ...(webSearch && {webUnavailable:true})};
           }
         } catch (error) {
-          if (signal.aborted) throw error;
+          if (signal.aborted || error.streamStarted) throw error;
           networkError = true;
         }
       }

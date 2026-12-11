@@ -19,6 +19,31 @@ El servidor escucha en la interfaz de bucle local y sirve la interfaz y las bibl
 
 OpenRouter permite al modelo consultar internet automáticamente cuando necesita información actualizada o el usuario se lo solicita. Cuando responde NVIDIA o Groq, el chat indica que la búsqueda web no está disponible. OpenRouter puede cobrar las búsquedas incluso con un modelo gratuito. El historial conserva el indicador de búsqueda y las fuentes comunicadas por OpenRouter en cada turno.
 
+## Conversación por voz
+
+El pipeline es modular: micrófono → transcripción de un turno → el mismo `/api/chat` y enrutador de proveedores → voz por frases. No utiliza un modelo de conversación alternativo ni duplica las credenciales del LLM.
+
+- `public/voice/stt.js`: adaptador `TurnSTT` con `start`, `finish`, `cancel` y callbacks de estado, texto y error. Captura con `getUserMedia`, graba con `MediaRecorder` a 32 kbps y detecta el final tras unos 1,1 segundos de silencio. Cada turno dura hasta 30 segundos. Puede sustituirse por reconocimiento del navegador o un adaptador WebSocket sin cambiar el chat o TTS.
+- `speech.js`: envía la grabación a Whisper de Groq desde el servidor. Reutiliza `GROQ_API_KEY`. `GROQ_STT_MODEL` es opcional, con valor predeterminado `whisper-large-v3-turbo`. No guardamos las grabaciones; su tratamiento por Groq está sujeto a las condiciones del proveedor. La transcripción queda guardada como mensaje de la conversación.
+- `completion-stream.js`: interpreta SSE reales de OpenRouter, NVIDIA y Groq. `/api/chat` acepta `stream:true` y devuelve NDJSON con eventos `delta`, `done` o `error`. Las peticiones sin ese campo conservan el contrato JSON anterior. Los fallbacks siguen disponibles antes del primer fragmento; después de una respuesta parcial, un fallo se comunica sin repetirla con otro modelo. `done` incluye el texto y las fuentes finales.
+- `public/voice/chat-stream.js`: consume los fragmentos y actualiza la respuesta visible mientras llega. Si un proveedor responde JSON, también acepta ese formato; en ese caso el primer audio espera a la respuesta completa.
+- `public/voice/tts.js`: usa la síntesis nativa Web Speech del navegador/sistema, con una única frase en reproducción y una cola ordenada. No necesita otra clave ni generar archivos de audio. `stopSpeaking()` cancela la frase actual y vacía la cola. Las voces y su disponibilidad dependen del dispositivo; algunas voces utilizan servicios del sistema o navegador.
+- `public/voice/controller.js`: coordina estados, escucha, reproducción e interrupciones. El modo continuo alterna turnos, para evitar que el micrófono reconozca a Astra. Para interrumpir mientras habla o piensa, pulsa el micrófono y comienza otro turno. No pretende ofrecer detección simultánea de voz sobre los altavoces durante la reproducción.
+
+### Configuración y prueba
+
+1. Copia `.env.example` a `.env` si aún no tienes configuración y añade las claves del LLM y `GROQ_API_KEY`. En Netlify utiliza variables secretas de producción y vuelve a desplegar. No subas `.env` al repositorio.
+2. Ejecuta `npm ci`, `npm test` y `npm start`. Abre `http://localhost:3000` (o la URL HTTPS publicada), crea una cuenta e inicia sesión.
+3. Pulsa el micrófono y permite su uso en el navegador. Di «Explícame qué es una estrella en dos frases». Pulsa de nuevo para enviar o espera al silencio. Verás `Escuchando`, `Transcribiendo`, `Pensando` y `Hablando`.
+4. Comprueba que la transcripción aparece como tu mensaje y que la respuesta se escribe por fragmentos mientras comienza la lectura. Activa «Modo continuo» para escuchar otro turno al terminar; se desactiva ante errores para evitar reintentos o grabaciones indefinidas.
+5. Prueba «Silenciar voz»: detiene la reproducción sin eliminar el texto ni cancelar la respuesta. Desmarca «Respuesta en voz» para futuras respuestas silenciosas. El botón de detener generación cancela también el audio; podrás editar y reenviar el mensaje.
+6. Mientras Astra habla, pulsa el micrófono para interrumpirla. Cambia de conversación, cierra sesión o cambia de pestaña: el micrófono debe liberarse y la cola de voz detenerse.
+7. Prueba un permiso denegado y, desde otro equipo, una URL HTTP sin HTTPS: debe mostrarse un error claro. Comprueba Chrome/Edge y Safari/Firefox actualizados; las funciones disponibles dependen del navegador y el sistema. Usa auriculares y un entorno silencioso si la detección de silencio corta frases o tarda en terminar.
+
+`Permissions-Policy` permite el micrófono únicamente al propio origen; cámara y ubicación siguen bloqueadas. La transcripción exige sesión y protección de origen/CSRF, admite hasta unos 3 MB de audio y tiene límites por cuenta (10 transcripciones/minuto en Netlify; comparte el límite de 20 peticiones/minuto con el chat en local). No se aceptan URLs externas de audio. El texto y los secretos de proveedores no se escriben en los registros de errores. Se aplican las cuotas y posibles costes del plan de Groq; la voz nativa del navegador no añade consumo de API de TTS.
+
+Las pruebas automatizadas cubren SSE fragmentado y UTF-8, fallos parciales sin duplicar proveedores, cancelación, la cola de voz, liberación del micrófono al cancelar permisos y autenticación/CSRF de los endpoints. La prueba física del micrófono y la calidad de las voces requieren el navegador y el dispositivo del usuario.
+
 ## Conversaciones y archivos
 
 Regístrate o inicia sesión para guardar tus conversaciones en la base de datos local `astra.sqlite`. Cada cuenta tiene su propio historial. En el primer acceso puedes importar las conversaciones anteriores guardadas en el navegador. Desde la barra lateral puedes renombrar o eliminar conversaciones. La cuenta y los datos están vinculados a este equipo y a esta instalación.

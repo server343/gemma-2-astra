@@ -1138,3 +1138,18 @@ html[data-theme=dark] .network-active { fill:#d3afff; stroke:#eee0ff; }
 html[data-theme=dark] textarea::placeholder {
   color: #b4a9bf;
 }
+.voice-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-top:1px solid var(--line);margin:10px 0 0;padding-top:12px;color:var(--muted);font-size:12px}
+.form-actions #voiceMic{margin-right:auto;margin-left:10px}
+.voice-toolbar label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}.voice-toolbar input{accent-color:var(--accent);width:15px;height:15px;margin:0}
+#voiceStatus{display:inline-flex;align-items:center;gap:7px;margin-right:auto;font-weight:600;min-width:80px}
+#voiceStatus:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--muted)}
+#voiceStatus[data-state="listening"]:before{background:#33956a;box-shadow:0 0 0 4px #33956a20;animation:voice-pulse 1.4s ease-in-out infinite}
+#voiceStatus[data-state="speaking"]:before{background:var(--accent);animation:voice-pulse .9s ease-in-out infinite}
+#voiceStatus[data-state="thinking"]:before,#voiceStatus[data-state="transcribing"]:before{background:#b78a36;animation:voice-pulse 1.4s ease-in-out infinite}
+#voiceStop{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:8px;padding:7px 10px;font:inherit;cursor:pointer}#voiceStop:disabled{opacity:.45;cursor:default}
+#voiceMic[aria-pressed="true"]{background:#33956a20;color:#27865b;box-shadow:0 0 0 2px #33956a55}
+.voice-transcript{font-size:13px;color:var(--ink);border-left:2px solid var(--accent);padding-left:10px;line-height:1.55;margin:12px 0 0;max-height:90px;overflow:auto;white-space:pre-wrap}
+.voice-privacy{font-size:11px;color:var(--muted);margin-top:10px}.voice-privacy summary{cursor:pointer;width:fit-content}.voice-privacy p{line-height:1.65;max-width:70ch}
+@keyframes voice-pulse{50%{opacity:.4}}
+@media(max-width:600px){.voice-toolbar{gap:10px;font-size:11px}#voiceStatus{width:100%;margin:0}.voice-toolbar label{min-height:32px}#voiceStop{margin-left:auto}.voice-transcript{max-height:64px}.voice-privacy{margin-top:6px}}
+@media(prefers-reduced-motion:reduce){#voiceStatus:before{animation:none!important}}

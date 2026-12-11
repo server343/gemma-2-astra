@@ -1,4 +1,6 @@
 'use strict';
+import { VoiceController } from './voice/controller.js';
+import { receiveChat } from './voice/chat-stream.js';
 
 const $ = selector => document.querySelector(selector);
 const ns = 'http://www.w3.org/2000/svg';
@@ -11,6 +13,7 @@ let sessionVersion = 0;
 let activeId = null;
 let files = [];
 const pending = new Map();
+const partial = new Map();
 const draft = $('textarea');
 const list = $('#thread');
 const markdown = window.markdownit({ html:false, breaks:false }).disable('image');
@@ -145,6 +148,7 @@ $('#authForm').onsubmit = async event => {
   }
 };
 $('#logout').onclick = async () => {
+  voice.reset();
   for (const controller of pending.values()) controller.abort();
   await saveQueue;
   await authRequest('/api/logout', {});
@@ -354,7 +358,8 @@ function render() {
       if (item.attachments) message(item.role, item.prompt, item.attachments);
       else message(item.role, contentText(item.content), [], item.model, item.web, item.images, item.webUnavailable);
     }
-    if (pending.has(activeId)) message('pending', 'Astra está escribiendo…');
+    if (partial.get(activeId)) message('assistant',partial.get(activeId));
+    else if (pending.has(activeId)) message('pending', 'Astra está escribiendo…');
   }
   renderHistory();
   syncForm();
@@ -367,7 +372,7 @@ function syncForm() {
   $('#send').setAttribute('aria-label', generating ? 'Detener generación' : 'Enviar mensaje');
   $('#send').title = generating ? 'Detener generación' : 'Enviar mensaje';
   $('#send').innerHTML = generating ? '<span class="spinner"></span><span class="stop-square"></span>' : '<svg><use href="#up"/></svg>';
-  $('#send').onclick = generating ? () => pending.get(activeId)?.abort() : null;
+  $('#send').onclick = generating ? () => { voice.reset(); pending.get(activeId)?.abort(); } : null;
   $('#files').replaceChildren();
   files.forEach((file, index) => {
     const remove = document.createElement('button');
@@ -381,6 +386,7 @@ function syncForm() {
   draft.style.height = Math.min(draft.scrollHeight, 120) + 'px';
 }
 function select(id) {
+  voice.reset();
   activeId = id;
   draft.value = '';
   files = [];
@@ -440,7 +446,7 @@ async function filePart(file) {
   if (/\.pdf$/i.test(file.name)) return {type:'file', file:{filename:file.name, file_data:data}};
   return {type:'image_url', image_url:{url:data}};
 }
-$('#composer').onsubmit = async event => {
+async function submitMessage(event, voiceTurn = false) {
   event.preventDefault();
   if ($('#send').disabled || pending.has(activeId)) return;
   const text = draft.value.trim();
@@ -454,6 +460,7 @@ $('#composer').onsubmit = async event => {
   }
   const id = chat.id;
   const controller = new AbortController();
+  const voiceToken = voice.begin(voiceTurn);
   pending.set(id, controller);
   notify('');
   draft.value = '';
@@ -471,15 +478,21 @@ $('#composer').onsubmit = async event => {
     controller.signal.throwIfAborted();
     const response = await apiRequest('/api/chat', {
       method:'POST', signal:controller.signal, headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({messages:chat.messages.map(({role, content}) => ({role, content}))})
+      body:JSON.stringify({stream:true,messages:chat.messages.map(({role, content}) => ({role, content}))})
     });
-    let result;
-    result = await readApiResponse(response);
+    let frame = null;
+    const result = await receiveChat(response,delta=>{
+      partial.set(id,(partial.get(id)||'')+delta);
+      if (activeId === id) voice.chunk(delta,voiceToken);
+      if(frame===null)frame=requestAnimationFrame(()=>{frame=null;if(activeId===id && pending.get(id)===controller)render();});
+    },controller.signal);
     if (!response.ok || typeof result.text !== 'string') throw new Error(typeof result.error === 'string' ? result.error : 'No se pudo obtener una respuesta.');
     if (controller.signal.aborted) throw new DOMException('Cancelado', 'AbortError');
     chat.messages.push({role:'assistant', content:result.text, model:result.model, web:result.web, images:result.images, webUnavailable:result.webUnavailable});
     await saveChat(chat);
+    if(activeId===id)voice.finish(voiceToken);
   } catch (error) {
+    if(voice.token===voiceToken)voice.reset();
     if (chat.messages.at(-1)?.role === 'user') chat.messages.pop();
     if (!controller.signal.aborted && !chat.messages.length) chats = chats.filter(item => item.id !== id);
     if (chats.includes(chat)) await saveChat(chat).catch(() => {});
@@ -490,10 +503,21 @@ $('#composer').onsubmit = async event => {
       notify(controller.signal.aborted ? 'Generación detenida. Puedes editar el mensaje y volver a enviarlo.' : error.message || 'No se pudo conectar con Astra. Inténtalo de nuevo.');
     }
   } finally {
+    partial.delete(id);
     pending.delete(id);
     if (activeId === id || activeId === null) render();
   }
-};
+}
+$('#composer').onsubmit = event=>{void submitMessage(event);};
+const voice = new VoiceController({
+  request:apiRequest, error:notify,
+  interrupt:()=>pending.get(activeId)?.abort(),
+  submit:text=>{
+    if (!user || pending.has(activeId)) { voice.reset(); return; }
+    draft.value=text; syncForm();
+    void submitMessage({preventDefault(){}},true);
+  }
+});
 apiRequest('/api/session').then(readApiResponse).then(result => {
   if (result.user) return startSession(result.user);
 }).catch(error => {

@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { securityHeaders } from '../../deployment.js';
+import { chatStream } from '../../completion-stream.js';
+import { transcribeAudio } from '../../speech.js';
 
 const derive = promisify(scrypt);
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -69,7 +71,7 @@ async function limit(store, identity, maximum, now) {
   throw error(429,'Hay demasiadas solicitudes simultáneas. Inténtalo en un momento.');
 }
 
-export function createApi({getStore, complete, origin, now = Date.now}) {
+export function createApi({getStore, complete, origin, now = Date.now, transcribe = transcribeAudio}) {
   return async (request, context = {}) => {
     const responseHeaders = headers();
     const send = (status, data) => new Response(JSON.stringify(data),{status,headers:responseHeaders});
@@ -117,11 +119,20 @@ export function createApi({getStore, complete, origin, now = Date.now}) {
         return send(200,{user:{id:account.id,email:account.email}});
       }
       if (!user) throw error(401,'Inicia sesión para continuar.');
+      if (path === '/api/transcribe' && request.method === 'POST') {
+        await limit(store,'speech:' + user.id,10,now());
+        return send(200,await transcribe(await readBody(request),request.signal));
+      }
       if (path === '/api/chat' && request.method === 'POST') {
         await limit(store,'chat:' + user.id,20,now());
         const data = await readBody(request);
         if (!validMessages(data.messages) || !data.messages.length || data.messages.at(-1).role !== 'user') throw error(400,'Revisa el formato de los mensajes.');
         const signal = AbortSignal.any([request.signal,AbortSignal.timeout(50_000)]);
+        if (data.stream === true) {
+          responseHeaders.set('Content-Type','application/x-ndjson; charset=utf-8');
+          responseHeaders.set('X-Accel-Buffering','no');
+          return new Response(chatStream(complete,data.messages.map(({role,content})=>({role,content})),signal),{headers:responseHeaders});
+        }
         return send(200,await complete(data.messages.map(({role,content})=>({role,content})),signal,true));
       }
       const prefix = 'chats/' + user.id + '/';

@@ -1,5 +1,9 @@
 import { accountApi, requireUser, checkChatLimit } from './accounts.js';
 import { createRouter } from './router.js';
+import { chatStream } from './completion-stream.js';
+import { transcribeAudio } from './speech.js';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
@@ -61,6 +65,12 @@ async function chat(req, res, user) {
   res.on('close', () => controller.abort());
   const timer = setTimeout(() => controller.abort(), 120_000);
   try {
+    if (payload.stream === true) {
+      res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});
+      res.flushHeaders();
+      await pipeline(Readable.fromWeb(chatStream(complete,messages,controller.signal,120_000)),res);
+      return;
+    }
     json(res, 200, await complete(messages, controller.signal, true));
   } catch (error) {
     if (error.status) throw error;
@@ -74,6 +84,17 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/health' && req.method === 'GET') return json(res, 200, {ok:true});
     if (url.pathname === '/api/chat' && req.method === 'POST') { return await chat(req, res, requireUser(req)); }
+    if (url.pathname === '/api/transcribe' && req.method === 'POST') {
+      if (!allowedOrigin(req)) throw problem(403,'Origen no permitido.');
+      checkChatLimit(requireUser(req).id);
+      if (!req.headers['content-type']?.startsWith('application/json')) throw problem(415,'Se requiere JSON.');
+      const chunks = []; let size = 0;
+      for await (const chunk of req) { size += chunk.length; if (size > 4_500_000) throw problem(413,'Audio demasiado largo.'); chunks.push(chunk); }
+      let data; try { data = JSON.parse(Buffer.concat(chunks).toString()); } catch { throw problem(400,'Audio no válido.'); }
+      const controller = new AbortController();
+      res.on('close',()=>controller.abort());
+      return json(res,200,await transcribeAudio(data,controller.signal));
+    }
     if (url.pathname.startsWith('/api/')) {
       const handled = await accountApi(req, res, url);
       if (handled === false) throw problem(404, 'Recurso no encontrado.');
@@ -91,7 +112,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': mime[path.extname(file)] });
     res.end(req.method === 'HEAD' ? undefined : content);
   } catch (err) {
-    if (!res.destroyed) json(res, err.status || 500, { error: err.status ? err.message : 'Error interno.' });
+    if (!res.destroyed && !res.headersSent) json(res, err.status || 500, { error: err.status ? err.message : 'Error interno.' });
   }
 });
 

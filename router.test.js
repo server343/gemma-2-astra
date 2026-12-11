@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRouter } from './router.js';
+// Every request is mocked: tests never need or use production credentials.
+process.env.OPENROUTER_API_KEY = 'test-only';
+delete process.env.NVIDIA_API_KEY;
+delete process.env.GROQ_API_KEY;
 
 const primary = 'google/gemma-4-31b-it:free';
 const backup = 'google/gemma-4-26b-a4b-it:free';

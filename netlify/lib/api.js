@@ -77,10 +77,29 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
     const send = (status, data) => new Response(JSON.stringify(data),{status,headers:responseHeaders});
     try {
       const path = new URL(request.url).pathname;
-      const expected = typeof origin === 'function' ? origin() : origin;
-      if (!expected || new URL(expected).protocol !== 'https:') throw error(503,'El administrador debe configurar la dirección HTTPS del servicio.');
-      if (request.headers.get('sec-fetch-site') === 'cross-site' ||
-          (request.headers.get('origin') && request.headers.get('origin') !== expected)) throw error(403,'Origen no permitido.');
+      const configured = typeof origin === 'function' ? origin() : origin;
+      const allowed = new Set();
+      for (const value of String(configured || '').split(',')) {
+        try {
+          const candidate = new URL(value.trim());
+          if (['http:', 'https:'].includes(candidate.protocol)) allowed.add(candidate.origin);
+        } catch {}
+      }
+      // El origen que sirve la propia petición siempre es válido: cubre las
+      // vistas previas de despliegue, las ramas y los dominios personalizados
+      // sin necesidad de configurar cada URL.
+      const serving = new URL(request.url);
+      allowed.add(serving.origin);
+      const hosts = new Set([serving.host.toLowerCase()]);
+      const forwarded = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase();
+      if (forwarded) hosts.add(forwarded);
+      for (const host of hosts) {
+        allowed.add('https://' + host);
+        if (host === 'localhost' || host.startsWith('localhost:') || host === '127.0.0.1' || host.startsWith('127.0.0.1:')) allowed.add('http://' + host);
+      }
+      if (request.headers.get('sec-fetch-site') === 'cross-site') throw error(403,'Origen no permitido.');
+      const sent = request.headers.get('origin');
+      if (sent && !allowed.has(sent)) throw error(403,'Origen no permitido.');
       if (!['GET','HEAD'].includes(request.method) && request.headers.get('x-astra-request') !== '1') throw error(403,'Petición no permitida.');
       const store = getStore();
       const sessionToken = new RegExp('(?:^|;\\s*)' + cookieName + '=([a-f0-9]{64})(?:;|$)').exec(request.headers.get('cookie') || '')?.[1];

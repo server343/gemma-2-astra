@@ -1,5 +1,11 @@
 export function spokenText(text) {
   return text.replace(/```[\s\S]*?```/g,' ').replace(/!?\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/https?:\/\/\S+/g,' ')
+    .replace(/\b([ad])\s*\.\s*c\b\.?/gi, (_, era) => era.toLowerCase() === 'a' ? 'antes de Cristo' : 'después de Cristo')
+    .replace(/^\s*[-–—]{3,}\s*$/gm, '')
+    .replace(/(\d)[–-](?=\d)/g, '$1 a ')
+    .replace(/(^|[\s(=])[-−](?=\d)/g, '$1menos ')
+    .replace(/(\d)\s+[-−]\s+(?=\d)/g, '$1 menos ')
+    .replace(/^\s*[-–—]+\s*/gm, '').replace(/\s*[—–]\s*|\s+-\s+/g, ', ').replace(/[-‐‑]/g, ' ')
     .replace(/^\s*(?:[-+*]|\d+[.)])\s+/gm,'').replace(/([.!?:;])\s*\n+/g,'$1 ').replace(/\n+/g,'. ')
     .replace(/[#*_`>|~]/g,' ').replace(/\s+/g,' ').trim();
 }
@@ -17,6 +23,8 @@ export function selectVoice(voices, language = 'es-ES') {
 export function sentenceEnd(text) {
   for (const match of text.matchAll(/[.!?]+["»”')\]]*(?=\s)|\n+/g)) {
     const prefix = text.slice(0,match.index+1);
+    // The C of an era abbreviation may arrive in the next provider chunk.
+    if (match[0] === '.' && /\b[ad]\s*\.$/i.test(prefix)) continue;
     if (match[0] === '.' && (/\b(?:sr|sra|srta|dr|dra|etc|aprox|pág|núm|ud|uds)\.$/i.test(prefix) || /\b[A-ZÁÉÍÓÚ]\.$/.test(prefix) || /^\s*\d+\.$/.test(prefix))) continue;
     return match.index+match[0].length;
   }
@@ -28,7 +36,9 @@ function phraseEnd(text, maximum = 360) {
   const punctuation = [...slice.matchAll(/[,;:]\s/g)].at(-1);
   if(punctuation?.index > 80)return punctuation.index+1;
   const space = slice.lastIndexOf(' ');
-  return space > 40 ? space : maximum;
+  const end = space > 40 ? space : maximum;
+  const era = /\b[ad]\s*\.?\s*$/i.exec(text.slice(0,end));
+  return era && era.index > 40 ? era.index : end;
 }
 
 // Native speech synthesis owns the audio output; only one utterance is active.

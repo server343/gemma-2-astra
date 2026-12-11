@@ -4,10 +4,18 @@ import { readCompletion, chatStream } from './completion-stream.js';
 import { createRouter } from './router.js';
 import { transcribeAudio } from './speech.js';
 import { receiveChat } from './public/voice/chat-stream.js';
-import { SpeechQueue, selectVoice, sentenceEnd } from './public/voice/tts.js';
+import { SpeechQueue, selectVoice, sentenceEnd, spokenText } from './public/voice/tts.js';
 import { TurnSTT } from './public/voice/stt.js';
 
 const signal = new AbortController().signal;
+test('pronuncia eras históricas aunque lleguen por fragmentos y omite guiones tipográficos',()=>{
+  assert.equal(sentenceEnd('En el año 20 d. '),0);
+  assert.equal(spokenText('En el año 20 d. C.'),'En el año 20 después de Cristo');
+  assert.equal(spokenText('- Del 30–20 a.C.'),'Del 30 a 20 antes de Cristo');
+  assert.equal(spokenText('---'),'');
+  assert.equal(spokenText('-5 grados'),'menos 5 grados');
+  assert.equal(spokenText('teórico-práctico'),'teórico práctico');
+});
 const sse = (events, truncate = false) => {
   const bytes = new TextEncoder().encode(events.map(e=>'data: '+JSON.stringify(e)+'\r\n\r\n').join('')+(truncate?'':'data: [DONE]\n\n'));
   return new Response(new ReadableStream({start(c){for(let i=0;i<bytes.length;i+=7)c.enqueue(bytes.slice(i,i+7));c.close();}}),{headers:{'Content-Type':'text/event-stream'}});

@@ -14,6 +14,7 @@ let activeId = null;
 let files = [];
 const pending = new Map();
 const partial = new Map();
+const responseState = new Map();
 const draft = $('textarea');
 const list = $('#thread');
 const markdown = window.markdownit({ html:false, breaks:false }).disable('image');
@@ -359,7 +360,16 @@ function render() {
       else message(item.role, contentText(item.content), [], item.model, item.web, item.images, item.webUnavailable);
     }
     if (partial.get(activeId)) message('assistant',partial.get(activeId));
-    else if (pending.has(activeId)) message('pending', 'Astra está escribiendo…');
+    if (pending.has(activeId) && (!partial.get(activeId) || responseState.get(activeId)==='searching')) {
+      const searching = responseState.get(activeId)==='searching';
+      const indicator = document.createElement('div');
+      indicator.className = 'astra-progress' + (searching ? ' searching' : '');
+      indicator.setAttribute('role','status');
+      indicator.setAttribute('aria-label',searching?'Buscando en internet':'Astra está pensando');
+      indicator.innerHTML = '<span class="progress-orbit" aria-hidden="true"><i></i><i></i><i></i></span><span class="progress-label"></span><span class="progress-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
+      indicator.querySelector('.progress-label').textContent = searching ? 'Consultando fuentes web' : 'Astra está pensando';
+      list.append(indicator);
+    }
   }
   renderHistory();
   syncForm();
@@ -482,10 +492,14 @@ async function submitMessage(event, voiceTurn = false) {
     });
     let frame = null;
     const result = await receiveChat(response,delta=>{
+      responseState.delete(id);
       partial.set(id,(partial.get(id)||'')+delta);
       if (activeId === id) voice.chunk(delta,voiceToken);
       if(frame===null)frame=requestAnimationFrame(()=>{frame=null;if(activeId===id && pending.get(id)===controller)render();});
-    },controller.signal);
+    },controller.signal,state=>{
+      responseState.set(id,state);
+      if(activeId===id)render();
+    });
     if (!response.ok || typeof result.text !== 'string') throw new Error(typeof result.error === 'string' ? result.error : 'No se pudo obtener una respuesta.');
     if (controller.signal.aborted) throw new DOMException('Cancelado', 'AbortError');
     chat.messages.push({role:'assistant', content:result.text, model:result.model, web:result.web, images:result.images, webUnavailable:result.webUnavailable});
@@ -504,6 +518,7 @@ async function submitMessage(event, voiceTurn = false) {
     }
   } finally {
     partial.delete(id);
+    responseState.delete(id);
     pending.delete(id);
     if (activeId === id || activeId === null) render();
   }

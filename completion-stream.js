@@ -3,6 +3,7 @@ export async function readCompletion(response, onDelta, signal) {
   if (!response.ok || !response.headers.get('content-type')?.includes('text/event-stream')) {
     const result = await response.json().catch(() => ({}));
     const text = result.choices?.[0]?.message?.content;
+    if (result.usage?.server_tool_use_details?.web_search_requests > 0 || result.choices?.[0]?.message?.annotations?.some(item=>item.type==='url_citation')) onDelta?.status?.('searching');
     if (response.ok && !result.error && typeof text === 'string') onDelta?.(text);
     return result;
   }
@@ -21,6 +22,8 @@ export async function readCompletion(response, onDelta, signal) {
     usage = chunk.usage || usage;
     const choice = chunk.choices?.[0];
     const delta = choice?.delta;
+    const searchCalls = delta?.tool_calls?.filter(call=>/web_search/.test(call.function?.name || call.type || ''));
+    if (searchCalls?.length || delta?.annotations?.some(item=>item.type==='url_citation') || chunk.usage?.server_tool_use_details?.web_search_requests > 0) onDelta?.status?.('searching');
     if (choice?.finish_reason === 'error') throw new Error('El proveedor interrumpió la respuesta.');
     if (choice?.finish_reason) finished = true;
     if (delta?.annotations) annotations.push(...delta.annotations);
@@ -58,7 +61,9 @@ export function chatStream(complete, messages, signal, timeout = 50_000) {
       const send = value => { if (!closed) output.enqueue(encoder.encode(JSON.stringify(value)+'\n')); };
       const finish = () => { if (!closed) { closed = true; output.close(); } };
       combined.addEventListener('abort',()=>{ send({type:'error',error:'Respuesta detenida o tiempo de espera agotado.'}); finish(); },{once:true});
-      Promise.resolve().then(()=>complete(messages,combined,true,delta=>send({type:'delta',text:delta})))
+      const onDelta = delta=>send({type:'delta',text:delta});
+      onDelta.status = state=>send({type:'status',state});
+      Promise.resolve().then(()=>complete(messages,combined,true,onDelta))
         .then(result=>{ send({type:'done',...result}); })
         .catch(error=>{ send({type:'error',error:error.status ? error.message : 'La respuesta se interrumpió. Vuelve a intentarlo.'}); })
         .finally(finish);

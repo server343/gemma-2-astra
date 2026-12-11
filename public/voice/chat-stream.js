@@ -1,4 +1,4 @@
-export async function receiveChat(response, onDelta, signal) {
+export async function receiveChat(response, onDelta, signal, onStatus = ()=>{}) {
   if (!response.ok || !response.headers.get('content-type')?.includes('application/x-ndjson')) {
     const result = await response.json().catch(()=>({}));
     if (!response.ok || typeof result.text !== 'string') throw new Error(result.error || 'No se pudo obtener una respuesta.');
@@ -10,6 +10,7 @@ export async function receiveChat(response, onDelta, signal) {
     if(!line.trim())return;
     const event=JSON.parse(line);
     if(event.type==='error')throw new Error(event.error);
+    if(event.type==='status' && event.state==='searching')onStatus(event.state);
     if(event.type==='delta' && typeof event.text==='string')onDelta(event.text);
     if(event.type==='done')result=event;
   };

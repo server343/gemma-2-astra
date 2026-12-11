@@ -1,18 +1,6 @@
 export function allowedOrigin(req) {
-  if (req.headers['sec-fetch-site'] === 'cross-site') return false;
-  const origin = req.headers.origin;
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers['x-astra-request'] !== '1') return false;
-  if (!origin) return true;
-  const allowed = new Set((process.env.APP_ORIGIN || '').split(',').map(value => value.trim()).filter(Boolean));
-  // El origen que sirve la propia petición siempre es válido: cubre las
-  // vistas previas de despliegue, las ramas y los dominios personalizados
-  // sin necesidad de configurar cada URL.
-  const host = (req.headers['x-forwarded-host']?.split(',')[0]?.trim() || req.headers.host || '').toLowerCase();
-  const proto = req.headers['x-forwarded-proto']?.split(',')[0]?.trim() || (process.env.NODE_ENV === 'production' ? 'https' : 'http');
-  allowed.add(proto + '://' + host);
-  allowed.add('https://' + host);
-  if (host === 'localhost' || host.startsWith('localhost:') || host === '127.0.0.1' || host.startsWith('127.0.0.1:')) allowed.add('http://' + host);
-  return allowed.has(origin);
+  return true;
 }
 
 export function securityHeaders(res) {

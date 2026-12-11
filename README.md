@@ -58,7 +58,7 @@ La disponibilidad y los límites de uso dependen de OpenRouter y del proveedor d
 
 ### Netlify
 
-Netlify compila la interfaz en `dist` y ejecuta `netlify/functions/api.mjs` para las rutas `/api/*`. Configura `OPENROUTER_API_KEY`, `NVIDIA_API_KEY` y `GROQ_API_KEY` como variables secretas del proyecto. `APP_ORIGIN` puede contener URLs adicionales permitidas, separadas por comas y sin barra final; el origen que sirve cada petición (incluidas vistas previas, ramas y dominios personalizados) siempre se acepta sin configuración adicional.
+Netlify compila la interfaz en `dist` y ejecuta `netlify/functions/api.mjs` para las rutas `/api/*`. Configura `OPENROUTER_API_KEY`, `NVIDIA_API_KEY` y `GROQ_API_KEY` como variables secretas del proyecto. Las cuentas y las sesiones pueden crearse y usarse desde cualquier origen que pueda enviar las cabeceras de la aplicación; las peticiones sin la cabecera `X-Astra-Request` siguen bloqueadas.
 
 Las cuentas, sesiones y conversaciones se conservan en el almacén privado `astra-private` de Netlify Blobs, con consistencia fuerte. Las contraseñas utilizan scrypt con sal individual; las sesiones usan tokens aleatorios guardados mediante SHA-256 y una cookie `HttpOnly`, `Secure`, `SameSite=Strict`. Las escrituras condicionales protegen el registro y los límites frente a peticiones simultáneas. Cada cuenta tiene su propio espacio de conversaciones.
 
@@ -66,6 +66,6 @@ La instalación local y Netlify tienen bases de datos independientes. Las cuenta
 
 ### Servidor con disco persistente
 
-El proyecto incluye un Dockerfile para un servicio Node.js con disco persistente. Configura las claves como secretos del alojamiento y monta un volumen en /data para conservar las cuentas y conversaciones. `APP_ORIGIN` es opcional y admite varias URLs separadas por comas; el origen que sirve cada petición se acepta automáticamente. La comprobación de salud está en /health.
+El proyecto incluye un Dockerfile para un servicio Node.js con disco persistente. Configura las claves como secretos del alojamiento y monta un volumen en /data para conservar las cuentas y conversaciones. Los orígenes externos pueden crear y usar cuentas; las peticiones sin la cabecera `X-Astra-Request` se rechazan. La comprobación de salud está en /health.
 
 El contenedor escucha en 0.0.0.0 y utiliza cookies de sesión Secure. El archivo .dockerignore excluye las claves y los datos locales de la imagen. El despliegue crea su propia base de datos en el volumen.

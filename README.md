@@ -31,6 +31,16 @@ La disponibilidad y los límites de uso dependen de OpenRouter y del proveedor d
 
 ## Despliegue público
 
+### Netlify
+
+Netlify compila la interfaz en `dist` y ejecuta `netlify/functions/api.mjs` para las rutas `/api/*`. Configura `OPENROUTER_API_KEY`, `NVIDIA_API_KEY` y `GROQ_API_KEY` como variables secretas del proyecto. `APP_ORIGIN` puede contener la URL HTTPS canónica sin barra final; por defecto se utiliza `URL` de Netlify.
+
+Las cuentas, sesiones y conversaciones se conservan en el almacén privado `astra-private` de Netlify Blobs, con consistencia fuerte. Las contraseñas utilizan scrypt con sal individual; las sesiones usan tokens aleatorios guardados mediante SHA-256 y una cookie `HttpOnly`, `Secure`, `SameSite=Strict`. Las escrituras condicionales protegen el registro y los límites frente a peticiones simultáneas. Cada cuenta tiene su propio espacio de conversaciones.
+
+La instalación local y Netlify tienen bases de datos independientes. Las cuentas locales no se transfieren automáticamente. No publiques `.env`, bases de datos, tokens ni copias de seguridad. Las claves compartidas anteriormente fuera de este almacén deben revocarse y sustituirse en los proveedores.
+
+### Servidor con disco persistente
+
 El proyecto incluye un Dockerfile para un servicio Node.js con disco persistente. Configura las claves como secretos del alojamiento y monta un volumen en /data para conservar las cuentas y conversaciones. Establece APP_ORIGIN con la URL HTTPS pública exacta, sin barra final. La comprobación de salud está en /health.
 
 El contenedor escucha en 0.0.0.0 y utiliza cookies de sesión Secure. El archivo .dockerignore excluye las claves y los datos locales de la imagen. El despliegue crea su propia base de datos en el volumen.

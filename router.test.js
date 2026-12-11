@@ -56,7 +56,7 @@ test('detiene el turno ante cuota de cuenta y errores de credenciales', async ()
     });
     await assert.rejects(complete(messages, signal));
     if (code === 429) await assert.rejects(complete(messages, signal), { status:429 });
-    assert.equal(calls, 1);
+    assert.equal(calls, code === 429 ? 2 : 1);
   }
 });
 

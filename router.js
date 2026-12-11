@@ -41,9 +41,7 @@ function cooldownEnd(header, now) {
 function createOpenRouter(request = fetch, now = Date.now) {
   const cooldown = new Map();
   let accountReset = 0;
-  const accountError = () => failure(429, 'OpenRouter indica que se ha alcanzado la cuota compartida de la cuenta. Inténtalo tras su restablecimiento.');
   return async function complete(messages, signal, webSearch = false, onDelta) {
-    if (accountReset > now()) throw accountError();
     const parts = messages.flatMap(m => Array.isArray(m.content) ? m.content : []);
     const vision = parts.some(p => p.type === 'image_url');
     const body = {
@@ -63,6 +61,7 @@ function createOpenRouter(request = fetch, now = Date.now) {
     let quota = false;
     for (const route of routes) {
       signal.throwIfAborted();
+      if (accountReset > now() && route.id !== 'openrouter/free') { quota = true; continue; }
       if (vision && !route.vision) continue;
       if (cooldown.get(route.id) > now()) { quota = true; continue; }
       const response = await providerRequest(request, 'https://openrouter.ai/api/v1/chat/completions', {
@@ -77,7 +76,9 @@ function createOpenRouter(request = fetch, now = Date.now) {
         const until = cooldownEnd(response.headers.get('retry-after'), now());
         if (/free-models-per-(day|min(?:ute)?)\b/i.test(result?.error?.message || '')) {
           accountReset = Math.max(accountReset, until);
-          throw accountError();
+          cooldown.set(route.id,until);
+          quota = true;
+          continue;
         }
         cooldown.set(route.id, Math.max(until, cooldown.get(route.id) || 0));
         quota = true;

@@ -6,6 +6,8 @@ export class VoiceController {
     Object.assign(this,{submit,interrupt,error});
     this.status = document.querySelector('#voiceStatus');
     this.mic = document.querySelector('#voiceMic');
+    this.panel = document.querySelector('#voicePanel');
+    this.close = document.querySelector('#voiceClose');
     this.stop = document.querySelector('#voiceStop');
     this.continuous = document.querySelector('#voiceContinuous');
     this.sound = document.querySelector('#voiceSound');
@@ -15,10 +17,13 @@ export class VoiceController {
       this.live.textContent = text; this.live.hidden = false; this.state('thinking'); this.submit(text);
     }});
     this.mic.onclick = ()=>{
+      this.panel.hidden = false;
+      this.mic.setAttribute('aria-expanded','true');
       if (this.phase === 'listening') { this.stt.finish(); return; }
       if (this.phase === 'permission' || this.phase === 'transcribing') { this.reset(); return; }
       void this.listen();
     };
+    this.close.onclick = ()=>{ this.reset(); this.mic.focus(); };
     this.stop.onclick = ()=>{ this.tts.stopSpeaking(); this.mutedTurn = true; this.state(this.generating?'thinking':'idle'); if(!this.generating)this.idle(); };
     this.sound.onchange = ()=>{ if(!this.sound.checked) { this.tts.stopSpeaking(); this.mutedTurn=true; if(this.generating)this.state('thinking'); else this.idle(); } };
     this.continuous.onchange = ()=>{if(!this.continuous.checked)clearTimeout(this.restart);};
@@ -62,5 +67,6 @@ export class VoiceController {
     this.token = (this.token || 0)+1;
     clearTimeout(this.restart); this.continuous.checked = false; this.voiceTurn = false; this.generating = false;
     this.stt.cancel(); this.tts.stopSpeaking(); this.live.hidden = true; this.live.textContent = ''; this.state('idle');
+    this.panel.hidden = true; this.mic.setAttribute('aria-expanded','false');
   }
 }

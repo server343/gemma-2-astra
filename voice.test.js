@@ -4,7 +4,7 @@ import { readCompletion, chatStream } from './completion-stream.js';
 import { createRouter } from './router.js';
 import { transcribeAudio } from './speech.js';
 import { receiveChat } from './public/voice/chat-stream.js';
-import { SpeechQueue } from './public/voice/tts.js';
+import { SpeechQueue, selectVoice, sentenceEnd } from './public/voice/tts.js';
 import { TurnSTT } from './public/voice/stt.js';
 
 const signal = new AbortController().signal;
@@ -68,4 +68,25 @@ test('microphone tracks are released if permission resolves after cancellation',
   const stt=new TurnSTT({request:()=>assert.fail('Must not transmit'),onState:()=>{},onText:()=>assert.fail('Must not transcribe'),onError:()=>assert.fail('Must not fail')});
   const started=stt.start();stt.cancel();resolvePermission({getTracks:()=>[{stop(){stops++;}}]});await started;
   assert.equal(stops,1);
+});
+
+test('prefers natural Spanish voices and preserves sentence boundaries around abbreviations',()=>{
+  const voices=[{name:'English Natural',lang:'en-US'},{name:'Spanish legacy',lang:'es-ES'}, {name:'Spanish Natural',lang:'es-ES'}];
+  assert.equal(selectVoice(voices).name,'Spanish Natural');
+  assert.equal(selectVoice([voices[0]]),null);
+  const text='El Dr. García recomienda 3.14 unidades. Después, continúa.';
+  assert.equal(text.slice(0,sentenceEnd(text)),'El Dr. García recomienda 3.14 unidades.');
+  assert.equal(sentenceEnd('Una frase incompleta'),0);
+});
+
+test('loads delayed device voices and never starts audio after cancellation',()=>{
+  globalThis.document={documentElement:{lang:'es'}};
+  const events=new EventTarget();let voices=[],spoken=[];
+  const synth={getVoices:()=>voices,speak:u=>spoken.push(u),cancel:()=>{},addEventListener:events.addEventListener.bind(events),removeEventListener:events.removeEventListener.bind(events)};
+  const queue=new SpeechQueue({synth,Utterance:class{constructor(text){this.text=text;}},onSpeaking:()=>{},onIdle:()=>{},onError:()=>assert.fail('TTS error')});
+  queue.begin();queue.push('Buenos días. ');queue.finish();assert.equal(spoken.length,0);
+  voices=[{name:'Spanish Natural',lang:'es-ES'}];events.dispatchEvent(new Event('voiceschanged'));
+  assert.equal(spoken.length,1);assert.equal(spoken[0].voice.name,'Spanish Natural');assert.equal(spoken[0].rate,0.98);
+  queue.stopSpeaking();voices=[];queue.begin();queue.push('No debe sonar. ');queue.finish();queue.stopSpeaking();
+  voices=[{name:'Spanish Natural',lang:'es-ES'}];events.dispatchEvent(new Event('voiceschanged'));assert.equal(spoken.length,1);
 });

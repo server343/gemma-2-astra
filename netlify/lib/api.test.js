@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createApi } from './api.js';
 
-function fixture() {
+function fixture({origin = 'https://astra.example', base = 'https://astra.example'} = {}) {
   const rows = new Map();
   let version = 0;
   const store = {
@@ -19,8 +19,8 @@ function fixture() {
     async delete(key) { rows.delete(key); },
     async *list({prefix}) { yield {blobs:[...rows.keys()].filter(key=>key.startsWith(prefix)).map(key=>({key}))}; }
   };
-  const api = createApi({getStore:()=>store, origin:'https://astra.example', complete:async(m,s,w,delta)=>{delta?.('Respuesta de prueba');return {text:'Respuesta de prueba'};},transcribe:async()=>({text:'Hola Astra'})});
-  const call = (path, method='GET', body, cookie, extra={}) => api(new Request('https://astra.example/api/'+path, {
+  const api = createApi({getStore:()=>store, origin, complete:async(m,s,w,delta)=>{delta?.('Respuesta de prueba');return {text:'Respuesta de prueba'};},transcribe:async()=>({text:'Hola Astra'})});
+  const call = (path, method='GET', body, cookie, extra={}) => api(new Request(base+'/api/'+path, {
     method, headers:{'Content-Type':'application/json','X-Astra-Request':'1',Origin:'https://astra.example',...(cookie?{Cookie:cookie}:{}),...extra},
     ...(body === undefined ? {} : {body:JSON.stringify(body)})
   }),{ip:'127.0.0.1'});
@@ -59,6 +59,26 @@ test('private accounts, persistent history, CSRF, session revocation and chat', 
   const loggedIn = await call('login','POST',credentials);
   assert.equal(loggedIn.status,200);
   assert.notEqual(loggedIn.headers.get('set-cookie').split(';')[0],cookie);
+});
+
+test('deploy previews and branch deploys can register and log in',async()=>{
+  for (const host of ['https://deploy-preview-5--gemma-astra.netlify.app','https://main--gemma-astra.netlify.app']) {
+    const {call} = fixture({base:host});
+    const credentials = {email:'user@example.test',password:'Example-test-password-2026'};
+    const registered = await call('register','POST',credentials,undefined,{Origin:host});
+    assert.equal(registered.status,200);
+    const cookie = registered.headers.get('set-cookie').split(';')[0];
+    assert.equal((await call('login','POST',credentials,cookie,{Origin:host})).status,200);
+    assert.equal((await call('chat','POST',{messages:[{role:'user',content:'Hello'}]},cookie,{Origin:'https://evil.example'})).status,403);
+  }
+});
+
+test('api works without any configured origin (local development)',async()=>{
+  const {call} = fixture({origin:'',base:'http://localhost:8889'});
+  assert.equal((await call('session','GET',undefined,undefined,{Origin:'http://localhost:8889'})).status,200);
+  const registered = await call('register','POST',{email:'local@example.test',password:'Example-test-password-2026'},undefined,{Origin:'http://localhost:8889'});
+  assert.equal(registered.status,200);
+  assert.equal((await call('session','GET',undefined,undefined,{Origin:'https://evil.example'})).status,403);
 });
 
 test('concurrent registration cannot create duplicate accounts',async()=>{

@@ -20,7 +20,7 @@ export class VoiceController {
       void this.listen();
     };
     this.stop.onclick = ()=>{ this.tts.stopSpeaking(); this.mutedTurn = true; this.state(this.generating?'thinking':'idle'); if(!this.generating)this.idle(); };
-    this.sound.onchange = ()=>{ if(!this.sound.checked) { this.tts.stopSpeaking(); this.mutedTurn=true; if(!this.generating)this.idle(); } };
+    this.sound.onchange = ()=>{ if(!this.sound.checked) { this.tts.stopSpeaking(); this.mutedTurn=true; if(this.generating)this.state('thinking'); else this.idle(); } };
     this.continuous.onchange = ()=>{if(!this.continuous.checked)clearTimeout(this.restart);};
     if (!this.tts.supported) { this.sound.checked = false; this.sound.disabled = true; this.sound.title = 'Síntesis de voz no disponible en este navegador'; }
     document.addEventListener('visibilitychange',()=>{if(document.hidden)this.reset();});

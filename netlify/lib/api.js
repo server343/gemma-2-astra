@@ -31,7 +31,11 @@ async function readBody(request, limit = 4_500_000) {
       chunks.push(Buffer.from(value));
     }
   } finally { reader.releaseLock(); }
-  try { return JSON.parse(Buffer.concat(chunks).toString()); }
+  try {
+    const data = JSON.parse(Buffer.concat(chunks).toString());
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid object');
+    return data;
+  }
   catch { throw error(400,'Los datos enviados no son válidos.'); }
 }
 

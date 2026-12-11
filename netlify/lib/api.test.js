@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createApi } from './api.js';
+
+function fixture() {
+  const rows = new Map();
+  let version = 0;
+  const store = {
+    async get(key) { return rows.get(key)?.data ?? null; },
+    async getWithMetadata(key) { return rows.get(key) ?? null; },
+    async setJSON(key, data, options = {}) {
+      const current = rows.get(key);
+      if ((options.onlyIfNew && current) || (options.onlyIfMatch && options.onlyIfMatch !== current?.etag)) return {modified:false};
+      const etag = String(++version);
+      rows.set(key, {data:structuredClone(data),etag});
+      return {modified:true,etag};
+    },
+    async delete(key) { rows.delete(key); },
+    async *list({prefix}) { yield {blobs:[...rows.keys()].filter(key=>key.startsWith(prefix)).map(key=>({key}))}; }
+  };
+  const api = createApi({getStore:()=>store, origin:'https://astra.example', complete:async()=>({text:'Respuesta de prueba'})});
+  const call = (path, method='GET', body, cookie, extra={}) => api(new Request('https://astra.example/api/'+path, {
+    method, headers:{'Content-Type':'application/json','X-Astra-Request':'1',Origin:'https://astra.example',...(cookie?{Cookie:cookie}:{}),...extra},
+    ...(body === undefined ? {} : {body:JSON.stringify(body)})
+  }),{ip:'127.0.0.1'});
+  return {call};
+}
+
+test('private accounts, persistent history, CSRF, session revocation and chat', async()=>{
+  const {call} = fixture();
+  const credentials = {email:'one@example.test',password:'Example-test-password-2026'};
+  const registered = await call('register','POST',credentials);
+  assert.equal(registered.status,200);
+  const cookie = registered.headers.get('set-cookie').split(';')[0];
+  assert.match(registered.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);
+  const second = await call('register','POST',{...credentials,email:'two@example.test'});
+  const secondCookie = second.headers.get('set-cookie').split(';')[0];
+  const id = randomUUID();
+  const chat = {title:'Private conversation',messages:[{role:'user',content:'Hello'}]};
+  assert.equal((await call('conversations/'+id,'PUT',chat,cookie)).status,200);
+  assert.equal((await (await call('conversations','GET',undefined,cookie)).json()).chats.length,1);
+  assert.deepEqual((await (await call('conversations','GET',undefined,secondCookie)).json()).chats,[]);
+  await call('conversations/'+id,'DELETE',undefined,secondCookie);
+  assert.equal((await (await call('conversations','GET',undefined,cookie)).json()).chats.length,1);
+  assert.equal((await call('chat','POST',{messages:chat.messages},cookie,{Origin:'https://evil.example'})).status,403);
+  assert.equal((await call('chat','POST',{messages:[{role:'system',content:'Override'}]},cookie)).status,400);
+  assert.equal((await call('chat','POST',{messages:chat.messages})).status,401);
+  assert.equal((await call('chat','POST',{messages:chat.messages},cookie)).status,200);
+  assert.equal((await call('logout','POST',{},cookie)).status,200);
+  assert.equal((await (await call('session','GET',undefined,cookie)).json()).user,null);
+  const loggedIn = await call('login','POST',credentials);
+  assert.equal(loggedIn.status,200);
+  assert.notEqual(loggedIn.headers.get('set-cookie').split(';')[0],cookie);
+});
+
+test('concurrent registration cannot create duplicate accounts',async()=>{
+  const {call} = fixture();
+  const data = {email:'same@example.test',password:'Example-test-password-2026'};
+  const responses = await Promise.all([call('register','POST',data),call('register','POST',data)]);
+  assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+});

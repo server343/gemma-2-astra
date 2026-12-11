@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "node --test netlify/lib/api.test.js",
     "build": "node build.js",
     "start": "node --env-file-if-exists=.env server.js"
   },

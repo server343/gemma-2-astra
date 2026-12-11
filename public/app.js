@@ -32,7 +32,7 @@ function saveChat(chat) {
   const version = sessionVersion;
   const task = saveQueue.then(async () => {
     if (version !== sessionVersion) return;
-    const response = await fetch('/api/conversations/' + chat.id, {method:'PUT', headers:{'Content-Type':'application/json'}, body:snapshot});
+    const response = await apiRequest('/api/conversations/' + chat.id, {method:'PUT', headers:{'Content-Type':'application/json'}, body:snapshot});
     if (!response.ok) throw new Error('No se pudo guardar la conversación.');
   });
   saveQueue = task.catch(error => { if (version === sessionVersion) notify(error.message); });
@@ -42,9 +42,24 @@ function persist() {
   const chat = chats.find(item => item.id === activeId);
   if (chat) void saveChat(chat).catch(() => {});
 }
+async function readApiResponse(response) {
+  const raw = await response.text();
+  let result;
+  try { result = JSON.parse(raw); } catch {
+    throw new Error('El servicio de cuentas no está disponible. El administrador debe completar la configuración del servidor.');
+  }
+  if (!result || typeof result !== 'object') throw new Error('El servidor devolvió una respuesta no válida.');
+  if (!response.ok) throw new Error(typeof result.error === 'string' ? result.error : 'No se pudo completar la solicitud.');
+  return result;
+}
+async function apiRequest(path, options = {}) {
+  const headers = new Headers(options.headers);
+  headers.set('X-Astra-Request', '1');
+  return fetch(path, {...options, headers, credentials:'same-origin', cache:'no-store'});
+}
 async function authRequest(path, data) {
-  const response = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
-  const result = await response.json();
+  const response = await apiRequest(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
+  const result = await readApiResponse(response);
   if (!response.ok) throw new Error(result.error || 'No se pudo completar la operación.');
   return result;
 }
@@ -61,9 +76,11 @@ async function startSession(account) {
   sessionVersion++;
   user = account;
   $('#accountEmail').textContent = user.email;
-  const response = await fetch('/api/conversations');
+  const response = await apiRequest('/api/conversations');
   if (!response.ok) throw new Error('No se pudo cargar el historial.');
-  chats = (await response.json()).chats;
+  const history = await readApiResponse(response);
+  if (!Array.isArray(history.chats)) throw new Error('El historial recibido no es válido.');
+  chats = history.chats;
   activeId = null;
   let previous = [];
   try { previous = JSON.parse(localStorage.getItem(historyKey) || '[]'); } catch {}
@@ -193,7 +210,7 @@ $('#conversationForm').onsubmit = async event => {
       if (pending.has(chat.id)) throw new Error('Detén la generación antes de eliminar esta conversación.');
       await saveQueue;
       if (version !== sessionVersion) return;
-      const response = await fetch('/api/conversations/' + chat.id, {method:'DELETE'});
+      const response = await apiRequest('/api/conversations/' + chat.id, {method:'DELETE'});
       if (!response.ok) throw new Error('No se pudo eliminar la conversación. Vuelve a intentarlo.');
       chats = chats.filter(item => item.id !== chat.id);
       if (activeId === chat.id) select(null); else renderHistory();
@@ -452,12 +469,12 @@ $('#composer').onsubmit = async event => {
     if (activeId === id) render();
     await saveChat(chat);
     controller.signal.throwIfAborted();
-    const response = await fetch('/api/chat', {
+    const response = await apiRequest('/api/chat', {
       method:'POST', signal:controller.signal, headers:{'Content-Type':'application/json'},
       body:JSON.stringify({messages:chat.messages.map(({role, content}) => ({role, content}))})
     });
     let result;
-    try { result = await response.json(); } catch { throw new Error('El servidor no pudo completar la solicitud.'); }
+    result = await readApiResponse(response);
     if (!response.ok || typeof result.text !== 'string') throw new Error(typeof result.error === 'string' ? result.error : 'No se pudo obtener una respuesta.');
     if (controller.signal.aborted) throw new DOMException('Cancelado', 'AbortError');
     chat.messages.push({role:'assistant', content:result.text, model:result.model, web:result.web, images:result.images, webUnavailable:result.webUnavailable});
@@ -477,10 +494,10 @@ $('#composer').onsubmit = async event => {
     if (activeId === id || activeId === null) render();
   }
 };
-fetch('/api/session').then(response => response.json()).then(result => {
+apiRequest('/api/session').then(readApiResponse).then(result => {
   if (result.user) return startSession(result.user);
-}).catch(() => {
-  $('#authError').textContent = 'No se pudo conectar con el servidor.';
+}).catch(error => {
+  $('#authError').textContent = error.message || 'No se pudo conectar con el servidor.';
   $('#authError').hidden = false;
 });
 render();

@@ -1,10 +1,10 @@
-import { accountApi, requireUser } from './accounts.js';
+import { accountApi, requireUser, checkChatLimit } from './accounts.js';
 import { createRouter } from './router.js';
 import http from 'node:http';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { allowedOrigin } from './deployment.js';
+import { allowedOrigin, securityHeaders } from './deployment.js';
 
 const publicRoot = fileURLToPath(new URL('./public/', import.meta.url));
 const complete = createRouter();
@@ -37,6 +37,7 @@ function validPart(part) {
 
 async function chat(req, res, user) {
   if (!allowedOrigin(req)) throw problem(403, 'Origen no permitido.');
+  checkChatLimit(user.id);
   if (!req.headers['content-type']?.startsWith('application/json')) throw problem(415, 'Se requiere una petición JSON.');
   let size = 0;
   const chunks = [];
@@ -69,7 +70,7 @@ async function chat(req, res, user) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
+    securityHeaders(res);
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/health' && req.method === 'GET') return json(res, 200, {ok:true});
     if (url.pathname === '/api/chat' && req.method === 'POST') { return await chat(req, res, requireUser(req)); }

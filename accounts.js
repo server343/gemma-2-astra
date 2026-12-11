@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { randomBytes, scryptSync, timingSafeEqual, createHash, randomUUID } from 'node:crypto';
+import { randomBytes, scrypt, timingSafeEqual, createHash, randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
 import { allowedOrigin } from './deployment.js';
 
 const db = new DatabaseSync(process.env.ASTRA_DB || 'astra.sqlite');
@@ -8,6 +9,8 @@ CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS chats(user_id TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, messages TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(user_id,id));`);
 const digest = value => createHash('sha256').update(value).digest('hex');
+db.exec('CREATE TABLE IF NOT EXISTS chat_limits(user_id TEXT PRIMARY KEY, window INTEGER NOT NULL, count INTEGER NOT NULL)');
+const derivePassword = promisify(scrypt);
 const attempts = new Map();
 const fail = (status, message) => Object.assign(new Error(message), {status});
 const session = req => {
@@ -19,6 +22,11 @@ export function requireUser(req) {
   const user = session(req);
   if (!user) throw fail(401, 'Inicia sesión para continuar.');
   return user;
+}
+export function checkChatLimit(userId) {
+  const window = Math.floor(Date.now() / 60_000);
+  const row = db.prepare('INSERT INTO chat_limits VALUES(?,?,1) ON CONFLICT(user_id) DO UPDATE SET count=CASE WHEN window=excluded.window THEN count+1 ELSE 1 END, window=excluded.window RETURNING count').get(userId,window);
+  if (row.count > 20) throw fail(429,'Has enviado demasiados mensajes. Espera un minuto.');
 }
 async function body(req, limit = 40 * 1024 * 1024) {
   if (!req.headers['content-type']?.startsWith('application/json')) throw fail(415,'Se requiere JSON.');
@@ -60,15 +68,17 @@ export async function accountApi(req, res, url) {
     if (url.pathname === '/api/register') {
       if (user) throw fail(409,'Ya existe una cuenta con ese correo.');
       const salt = randomBytes(16).toString('hex');
-      const hash = scryptSync(password,salt,64).toString('hex');
+      const hash = (await derivePassword(password,salt,64)).toString('hex');
       try { db.prepare('INSERT INTO users VALUES(?,?,?,?)').run(randomUUID(),email,salt,hash); }
       catch { throw fail(409,'Ya existe una cuenta con ese correo.'); }
       user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
     } else {
-      const actual = scryptSync(password,user?.salt || '00000000000000000000000000000000',64);
+      const actual = await derivePassword(password,user?.salt || '00000000000000000000000000000000',64);
       if (!user || !timingSafeEqual(actual,Buffer.from(user.hash,'hex'))) throw fail(401,'Correo o contraseña incorrectos.');
     }
     const token = randomBytes(32).toString('hex');
+    const oldToken = /(?:^|;\s*)astra_session=([a-f0-9]+)/.exec(req.headers.cookie || '')?.[1];
+    if (oldToken) db.prepare('DELETE FROM sessions WHERE token=?').run(digest(oldToken));
     db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
     db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(token),user.id,Date.now()+2592000000);
     cookie(res,token);

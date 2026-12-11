@@ -1,11 +1,6 @@
 export function allowedOrigin(req) {
-  if (req.headers['sec-fetch-site'] === 'cross-site') return false;
-  const origin = req.headers.origin;
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers['x-astra-request'] !== '1') return false;
-  if (process.env.NODE_ENV === 'production' && !process.env.APP_ORIGIN) return false;
-  if (!origin) return true;
-  const expected = process.env.APP_ORIGIN || 'http://' + req.headers.host;
-  return origin === expected;
+  return true;
 }
 
 export function securityHeaders(res) {

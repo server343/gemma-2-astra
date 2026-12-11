@@ -77,10 +77,6 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
     const send = (status, data) => new Response(JSON.stringify(data),{status,headers:responseHeaders});
     try {
       const path = new URL(request.url).pathname;
-      const expected = typeof origin === 'function' ? origin() : origin;
-      if (!expected || new URL(expected).protocol !== 'https:') throw error(503,'El administrador debe configurar la dirección HTTPS del servicio.');
-      if (request.headers.get('sec-fetch-site') === 'cross-site' ||
-          (request.headers.get('origin') && request.headers.get('origin') !== expected)) throw error(403,'Origen no permitido.');
       if (!['GET','HEAD'].includes(request.method) && request.headers.get('x-astra-request') !== '1') throw error(403,'Petición no permitida.');
       const store = getStore();
       const sessionToken = new RegExp('(?:^|;\\s*)' + cookieName + '=([a-f0-9]{64})(?:;|$)').exec(request.headers.get('cookie') || '')?.[1];

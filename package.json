@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test netlify/lib/api.test.js router.test.js voice.test.js",
+    "test": "node --test deployment.test.js netlify/lib/api.test.js router.test.js voice.test.js",
     "build": "node build.js",
     "start": "node --env-file-if-exists=.env server.js"
   },

@@ -1,0 +1,97 @@
+import { DatabaseSync } from 'node:sqlite';
+import { randomBytes, scryptSync, timingSafeEqual, createHash, randomUUID } from 'node:crypto';
+import { allowedOrigin } from './deployment.js';
+
+const db = new DatabaseSync(process.env.ASTRA_DB || 'astra.sqlite');
+db.exec(`PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS chats(user_id TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, messages TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(user_id,id));`);
+const digest = value => createHash('sha256').update(value).digest('hex');
+const attempts = new Map();
+const fail = (status, message) => Object.assign(new Error(message), {status});
+const session = req => {
+  const token = /(?:^|;\s*)astra_session=([a-f0-9]+)/.exec(req.headers.cookie || '')?.[1];
+  if (!token) return null;
+  return db.prepare('SELECT users.id, users.email FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token=? AND sessions.expires>?').get(digest(token), Date.now());
+};
+export function requireUser(req) {
+  const user = session(req);
+  if (!user) throw fail(401, 'Inicia sesión para continuar.');
+  return user;
+}
+async function body(req, limit = 40 * 1024 * 1024) {
+  if (!req.headers['content-type']?.startsWith('application/json')) throw fail(415,'Se requiere JSON.');
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw fail(413,'El contenido supera el límite.');
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString()); }
+  catch { throw fail(400,'Datos no válidos.'); }
+}
+function cookie(res, token) {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', 'astra_session=' + token + '; HttpOnly; SameSite=Strict; Path=/' + secure + '; Max-Age=' + (token ? 2592000 : 0));
+}
+export async function accountApi(req, res, url) {
+  if (!allowedOrigin(req)) throw fail(403,'Origen no permitido.');
+  const send = (status, value) => { res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}); res.end(JSON.stringify(value)); };
+  if (url.pathname === '/api/session' && req.method === 'GET') return send(200,{user:session(req)});
+  if (url.pathname === '/api/logout' && req.method === 'POST') {
+    const token = /(?:^|;\s*)astra_session=([a-f0-9]+)/.exec(req.headers.cookie || '')?.[1];
+    if (token) db.prepare('DELETE FROM sessions WHERE token=?').run(digest(token));
+    cookie(res,''); return send(200,{ok:true});
+  }
+  if (['/api/register','/api/login'].includes(url.pathname) && req.method === 'POST') {
+    const address = req.socket.remoteAddress || 'local';
+    const now = Date.now();
+    const recent = (attempts.get(address) || []).filter(time => time > now - 60_000);
+    if (recent.length >= 20) throw fail(429,'Demasiados intentos. Espera un minuto.');
+    recent.push(now);
+    attempts.set(address, recent);
+    const data = await body(req, 4096);
+    const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+    const password = typeof data.password === 'string' ? data.password : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || password.length < 10 || password.length > 256) throw fail(400,'Introduce un correo válido y una contraseña de 10 a 256 caracteres.');
+    let user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
+    if (url.pathname === '/api/register') {
+      if (user) throw fail(409,'Ya existe una cuenta con ese correo.');
+      const salt = randomBytes(16).toString('hex');
+      const hash = scryptSync(password,salt,64).toString('hex');
+      try { db.prepare('INSERT INTO users VALUES(?,?,?,?)').run(randomUUID(),email,salt,hash); }
+      catch { throw fail(409,'Ya existe una cuenta con ese correo.'); }
+      user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
+    } else {
+      const actual = scryptSync(password,user?.salt || '00000000000000000000000000000000',64);
+      if (!user || !timingSafeEqual(actual,Buffer.from(user.hash,'hex'))) throw fail(401,'Correo o contraseña incorrectos.');
+    }
+    const token = randomBytes(32).toString('hex');
+    db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
+    db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(token),user.id,Date.now()+2592000000);
+    cookie(res,token);
+    return send(200,{user:{id:user.id,email:user.email}});
+  }
+  if (!url.pathname.startsWith('/api/conversations')) return false;
+  const user = requireUser(req);
+  if (url.pathname === '/api/conversations' && req.method === 'GET') {
+    const chats = db.prepare('SELECT id,title,messages FROM chats WHERE user_id=? ORDER BY updated DESC').all(user.id).map(row => ({...row,messages:JSON.parse(row.messages)}));
+    return send(200,{chats});
+  }
+  const match = /^\/api\/conversations\/([0-9a-f-]{36})$/i.exec(url.pathname);
+  if (!match) throw fail(404,'Conversación no encontrada.');
+  if (req.method === 'DELETE') {
+    db.prepare('DELETE FROM chats WHERE user_id=? AND id=?').run(user.id,match[1]);
+    return send(200,{ok:true});
+  }
+  if (req.method === 'PUT') {
+    const data = await body(req);
+    if (typeof data.title !== 'string' || !data.title.trim() || data.title.length > 120 || !Array.isArray(data.messages) || data.messages.length > 200) throw fail(400,'Conversación no válida.');
+    const messages = JSON.stringify(data.messages);
+    db.prepare('INSERT INTO chats VALUES(?,?,?,?,?) ON CONFLICT(user_id,id) DO UPDATE SET title=excluded.title,messages=excluded.messages,updated=excluded.updated').run(user.id,match[1],data.title.trim(),messages,Date.now());
+    return send(200,{ok:true});
+  }
+  throw fail(405,'Método no permitido.');
+}

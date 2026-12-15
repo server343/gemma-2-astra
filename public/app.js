@@ -11,6 +11,7 @@ const historyKey = 'astra-conversations-v1';
 let chats = [];
 let user = null;
 let registering = false;
+let ephemeralStorage = false;
 let saveQueue = Promise.resolve();
 let sessionVersion = 0;
 let activeId = null;
@@ -146,15 +147,19 @@ $('#authForm').onsubmit = async event => {
   $('#loginMode').disabled = true;
   $('#registerMode').disabled = true;
   $('#authSubmit').textContent = registering ? 'Creando cuenta…' : 'Entrando…';
+  const slow = setTimeout(() => { $('#authSubmit').textContent = 'Conectando… el servidor puede tardar en despertar'; }, 6000);
   try {
     const result = await authRequest(registering ? '/api/register' : '/api/login', {email:$('#authEmail').value, password:$('#authPassword').value});
     await startSession(result.user);
     $('#authPassword').value = '';
     $('#authError').hidden = true;
   } catch (error) {
-    $('#authError').textContent = error.message;
+    let message = error instanceof TypeError ? 'No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.' : error.message;
+    if (ephemeralStorage && !registering && /incorrectos/.test(message)) message += ' Si creaste la cuenta antes del último reinicio del servidor, es posible que se haya perdido: vuelve a crearla.';
+    $('#authError').textContent = message;
     $('#authError').hidden = false;
   } finally {
+    clearTimeout(slow);
     $('#authSubmit').disabled = false;
     $('#loginMode').disabled = false;
     $('#registerMode').disabled = false;
@@ -588,6 +593,8 @@ const voice = new VoiceController({
   }
 });
 apiRequest('/api/session').then(readApiResponse).then(result => {
+  ephemeralStorage = result.storage === 'ephemeral';
+  $('#authNotice').hidden = !ephemeralStorage;
   if (result.user) return startSession(result.user);
 }).catch(error => {
   $('#authError').textContent = error.message || 'No se pudo conectar con el servidor.';

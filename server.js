@@ -8,10 +8,32 @@ import http from 'node:http';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { allowedOrigin, securityHeaders } from './deployment.js';
+import { allowedOrigin, clientAddress, securityHeaders } from './deployment.js';
+import { createApi } from './netlify/lib/api.js';
+import { kvFromEnvironment } from './kv-store.js';
+import { storageStatus } from './accounts.js';
 
 const publicRoot = fileURLToPath(new URL('./public/', import.meta.url));
 const complete = createRouter();
+const remoteStore = kvFromEnvironment();
+const remoteApi = remoteStore && createApi({getStore:() => remoteStore, complete});
+// Convierte la petición de Node en una Request estándar y devuelve la Response al cliente.
+async function serveRemote(req, res) {
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+  const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+  const body = ['GET', 'HEAD'].includes(req.method) ? undefined : Readable.toWeb(req);
+  const request = new Request(url, {method:req.method, headers:req.headers, signal:controller.signal, ...(body && {body, duplex:'half'})});
+  const response = await remoteApi(request, {ip:clientAddress(req)});
+  const headers = {};
+  for (const [name, value] of response.headers) if (name !== 'set-cookie') headers[name] = value;
+  const cookies = response.headers.getSetCookie?.() || [];
+  res.writeHead(response.status, cookies.length ? {...headers, 'Set-Cookie':cookies} : headers);
+  if (!response.body) return res.end();
+  res.flushHeaders();
+  await pipeline(Readable.fromWeb(response.body), res);
+}
+console.log(remoteStore ? 'Almacenamiento: Redis remoto (persistente).' : 'Almacenamiento: SQLite local' + (storageStatus.persistent ? '.' : ' — ATENCIÓN: este disco parece efímero; las cuentas se perderán al reiniciar. Configura un volumen en /data o UPSTASH_REDIS_REST_URL y UPSTASH_REDIS_REST_TOKEN.'));
 const browserLibraries = new Map([
   ['/vendor/markdown.js', 'markdown-it/dist/browser/markdown-it.umd.min.js']
 ]);
@@ -82,7 +104,11 @@ const server = http.createServer(async (req, res) => {
   try {
     securityHeaders(res);
     const url = new URL(req.url, 'http://localhost');
-    if (url.pathname === '/health' && req.method === 'GET') return json(res, 200, {ok:true});
+    if (url.pathname === '/health' && req.method === 'GET') return json(res, 200, {ok:true, storage:remoteStore ? 'remote' : storageStatus.persistent ? 'disk' : 'ephemeral'});
+    if (remoteApi && url.pathname.startsWith('/api/')) {
+      try { return await serveRemote(req, res); }
+      catch (error) { if (!res.headersSent) return json(res, 503, {error:'El servicio no está disponible en este momento. Inténtalo de nuevo.'}); throw error; }
+    }
     if (url.pathname === '/api/chat' && req.method === 'POST') { return await chat(req, res, requireUser(req)); }
     if (url.pathname === '/api/transcribe' && req.method === 'POST') {
       if (!allowedOrigin(req)) throw problem(403,'Origen no permitido.');

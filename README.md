@@ -76,6 +76,17 @@ Las cuentas, sesiones y conversaciones se conservan en el almacén privado `astr
 
 La instalación local y Netlify tienen bases de datos independientes. Las cuentas locales no se transfieren automáticamente. No publiques `.env`, bases de datos, tokens ni copias de seguridad. Las claves compartidas anteriormente fuera de este almacén deben revocarse y sustituirse en los proveedores.
 
+### Render y otros servidores sin disco (cuentas que desaparecen)
+
+En el plan gratuito de Render el disco es efímero: cada reinicio, redespliegue o suspensión por inactividad borra `astra.sqlite`, y con ella las cuentas y las conversaciones. Por eso había que volver a registrarse. Al arrancar, el servidor lo detecta y lo indica en el registro (`ATENCIÓN: este disco parece efímero`), en `/health` (`"storage":"ephemeral"`) y con un aviso en la pantalla de acceso.
+
+Hay dos soluciones:
+
+1. **Almacén Redis remoto (gratuito).** Crea una base en [Upstash](https://upstash.com) y define en las variables de entorno del servicio `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN` (también valen `KV_REST_API_URL` y `KV_REST_API_TOKEN`). Con ellas, el servidor guarda cuentas, sesiones y conversaciones en ese almacén con el mismo código que el despliegue de Netlify, y `/health` devuelve `"storage":"remote"`. Las cuentas y los chats sobreviven a cualquier reinicio. Según el plan de Upstash, existen límites de comandos diarios y de tamaño por petición; una conversación con imágenes grandes puede superar este último.
+2. **Disco persistente de Render** (requiere un plan de pago): añade un disco montado en `/data`. El servidor lo reconoce y `/health` devuelve `"storage":"disk"`.
+
+Detrás del proxy de Render todas las peticiones llegan desde la misma dirección, así que el límite de intentos de acceso usa la cabecera `X-Forwarded-For` (`TRUST_PROXY_HOPS`, por defecto 1). Antes, 20 intentos por minuto se repartían entre todos los usuarios.
+
 ### Servidor con disco persistente
 
 El proyecto incluye un Dockerfile para un servicio Node.js con disco persistente. Configura las claves como secretos del alojamiento y monta un volumen en /data para conservar las cuentas y conversaciones. Los orígenes externos pueden crear y usar cuentas; las peticiones sin la cabecera `X-Astra-Request` se rechazan. La comprobación de salud está en /health.

@@ -1,9 +1,20 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scrypt, timingSafeEqual, createHash, randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
-import { allowedOrigin } from './deployment.js';
+import { allowedOrigin, clientAddress } from './deployment.js';
+import { statSync } from 'node:fs';
+import path from 'node:path';
 
-const db = new DatabaseSync(process.env.ASTRA_DB || 'astra.sqlite');
+const databasePath = process.env.ASTRA_DB || 'astra.sqlite';
+// En un servidor alojado, una base de datos en el mismo disco que el sistema se pierde al reiniciar o redesplegar.
+function persistentDisk() {
+  try {
+    const hosted = Boolean(process.env.RENDER) || process.env.NODE_ENV === 'production';
+    return !(hosted && statSync(path.dirname(path.resolve(databasePath))).dev === statSync('/').dev);
+  } catch { return true; }
+}
+export const storageStatus = {persistent: persistentDisk()};
+const db = new DatabaseSync(databasePath);
 db.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL);
@@ -47,14 +58,14 @@ function cookie(res, token) {
 export async function accountApi(req, res, url) {
   if (!allowedOrigin(req)) throw fail(403,'Origen no permitido.');
   const send = (status, value) => { res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}); res.end(JSON.stringify(value)); };
-  if (url.pathname === '/api/session' && req.method === 'GET') return send(200,{user:session(req)});
+  if (url.pathname === '/api/session' && req.method === 'GET') return send(200,{user:session(req), ...(storageStatus.persistent ? {} : {storage:'ephemeral'})});
   if (url.pathname === '/api/logout' && req.method === 'POST') {
     const token = /(?:^|;\s*)astra_session=([a-f0-9]+)/.exec(req.headers.cookie || '')?.[1];
     if (token) db.prepare('DELETE FROM sessions WHERE token=?').run(digest(token));
     cookie(res,''); return send(200,{ok:true});
   }
   if (['/api/register','/api/login'].includes(url.pathname) && req.method === 'POST') {
-    const address = req.socket.remoteAddress || 'local';
+    const address = clientAddress(req);
     const now = Date.now();
     const recent = (attempts.get(address) || []).filter(time => time > now - 60_000);
     if (recent.length >= 20) throw fail(429,'Demasiados intentos. Espera un minuto.');

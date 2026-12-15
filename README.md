@@ -1,4 +1,4 @@
-# Gemma 2.0-Astra
+# Gemma 2.1-Astra
 
 Chat web de Gemma AI con un servidor local Node.js y enrutamiento entre modelos de OpenRouter, NVIDIA y Groq.
 
@@ -50,7 +50,19 @@ Regístrate o inicia sesión para guardar tus conversaciones en la base de datos
 
 Durante una respuesta, utiliza el botón de detener para cancelar la solicitud. El texto y los archivos vuelven al editor para modificarlos y enviarlos de nuevo.
 
-Los mensajes y los adjuntos se envían al proveedor que atiende la solicitud. NVIDIA y Groq reciben mensajes y archivos de texto. Los PDF y las imágenes se envían mediante OpenRouter. Admite texto, Markdown, CSV, JSON, imágenes PNG, JPEG o WebP y PDF con texto seleccionable. Los PDF se procesan con el motor `pdf-text`. Para analizar un escaneo, adjunta la página como imagen.
+Los mensajes y los adjuntos se envían al proveedor que atiende la solicitud. Admite texto, Markdown, CSV, JSON, XML, YAML, HTML, **Word (.docx), PowerPoint (.pptx) y Excel (.xlsx)**, imágenes PNG, JPEG o WebP y PDF con texto seleccionable. Los PDF se procesan con el motor `pdf-text` de OpenRouter; para analizar un escaneo, adjunta la página como imagen.
+
+Word, PowerPoint y Excel se leen en el navegador (`public/docs/extract.js`, sin dependencias) y se envían como texto: títulos, listas, tablas en Markdown, diapositivas numeradas con sus notas y una hoja CSV por pestaña. Por eso los entienden también NVIDIA y Groq, no solo OpenRouter. Pueden pesar hasta 15 MiB y se recortan a unos 150 000 caracteres. Los formatos antiguos (.doc, .ppt, .xls) deben guardarse antes como .docx, .pptx o .xlsx.
+
+## Gemma 2.1 Astra
+
+La versión 2.1 no cambia la API (`/api/chat` conserva su contrato) ni los modelos del enrutador. Mejora lo que reciben y lo que se hace con su respuesta:
+
+- **Razonamiento y respuestas:** el mensaje de sistema de `router.js` pide descomponer los problemas, comprobar los cálculos, distinguir hechos de suposiciones, citar el archivo, la diapositiva o la hoja de cada dato y no inventar cifras. Se aplica a OpenRouter, NVIDIA y Groq, con `temperature` 0,4.
+- **Lectura de archivos:** ver arriba. Las imágenes y los PDF siguen el mismo camino que antes.
+- **Creación de archivos:** si pides un PDF, un Word o un PowerPoint, el modelo escribe el contenido en un bloque ` ```astra-file format=pdf|docx|pptx name=... ` con Markdown. La interfaz lo oculta, y muestra un botón de descarga. El archivo se genera en el navegador con generadores propios (`public/docs/`): PDF con fuentes estándar, Word con estilos, listas y tablas, y PowerPoint con portada, diapositivas y tablas repartidas automáticamente. No se envía nada extra al servidor y el historial guarda solo el texto del bloque, así que los botones reaparecen al reabrir la conversación.
+
+Limitaciones: el PDF usa Helvetica y Courier (WinAnsi), así que los emojis y los alfabetos no latinos se sustituyen por `?`. No se incluyen imágenes ni gráficos en los archivos generados.
 
 La disponibilidad y los límites de uso dependen de OpenRouter y del proveedor del modelo gratuito.
 

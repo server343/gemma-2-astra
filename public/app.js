@@ -1,6 +1,9 @@
 'use strict';
 import { VoiceController } from './voice/controller.js';
 import { receiveChat } from './voice/chat-stream.js';
+import { extractFiles } from './docs/artifacts.js';
+import { buildFile, formats } from './docs/index.js';
+import { extractOfficeText, officeTypes, legacyTypes } from './docs/extract.js';
 
 const $ = selector => document.querySelector(selector);
 const ns = 'http://www.w3.org/2000/svg';
@@ -286,6 +289,40 @@ function renderHistory() {
     nav.append(row);
   }
 }
+function downloadList(files) {
+  const wrap = document.createElement('div');
+  wrap.className = 'file-downloads';
+  for (const file of files) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'file-download';
+    const label = document.createElement('span');
+    const filename = file.name + '.' + formats[file.format].extension;
+    label.append(Object.assign(document.createElement('b'), {textContent:filename}), Object.assign(document.createElement('small'), {textContent:'Descargar ' + formats[file.format].label}));
+    button.append(icon('attach'), label);
+    button.onclick = async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      button.classList.add('busy');
+      try {
+        const {blob, filename:name} = await buildFile(file.format, file.name, file.markdown);
+        const url = URL.createObjectURL(blob);
+        const link = Object.assign(document.createElement('a'), {href:url, download:name});
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      } catch (error) {
+        notify('No se pudo crear el archivo: ' + (error.message || 'error desconocido') + '.');
+      } finally {
+        button.disabled = false;
+        button.classList.remove('busy');
+      }
+    };
+    wrap.append(button);
+  }
+  return wrap;
+}
 function message(role, text, attachments = [], model, web, images = [], webUnavailable = false) {
   const el = document.createElement('div');
   el.className = 'message ' + role;
@@ -301,7 +338,8 @@ function message(role, text, attachments = [], model, web, images = [], webUnava
     el.append(name);
     const body = document.createElement('div');
     body.className = 'answer-body';
-    body.innerHTML = markdown.render(text);
+    const generated = extractFiles(text);
+    body.innerHTML = markdown.render(generated.text);
     for (const [index, url] of images.entries()) {
       if (typeof url !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/.test(url)) continue;
       const figure = document.createElement('figure');
@@ -339,6 +377,7 @@ function message(role, text, attachments = [], model, web, images = [], webUnava
         body.append(heading, sources);
       }
     }
+    if (generated.files.length) body.append(downloadList(generated.files));
     for (const table of body.querySelectorAll('table')) {
       const wrap = document.createElement('div');
       wrap.className = 'answer-table';
@@ -446,8 +485,9 @@ $('#upload').onchange = event => {
   const chosen = Array.from(event.target.files);
   event.target.value = '';
   if (files.length + chosen.length > 3) return notify('Puedes adjuntar hasta 3 archivos por mensaje.');
-  if (chosen.some(file => file.size > 3 * 1024 * 1024)) return notify('Cada archivo debe pesar como máximo 3 MiB.');
-  if (chosen.some(file => !/\.(pdf|txt|md|csv|json|png|jpe?g|webp)$/i.test(file.name))) return notify('Elige un archivo de texto, PDF, PNG, JPEG o WebP.');
+  if (chosen.some(file => legacyTypes.test(file.name))) return notify('Ese formato antiguo no se puede leer. Guárdalo como .docx, .pptx, .xlsx o PDF y vuelve a adjuntarlo.');
+  if (chosen.some(file => file.size > (officeTypes.test(file.name) ? 15 : 3) * 1024 * 1024)) return notify('Cada archivo debe pesar como máximo 3 MiB (15 MiB en Word, PowerPoint y Excel).');
+  if (chosen.some(file => !/\.(pdf|docx|pptx|xlsx|txt|md|csv|tsv|json|xml|ya?ml|log|html?|png|jpe?g|webp)$/i.test(file.name))) return notify('Elige un archivo PDF, Word, PowerPoint, Excel, de texto, PNG, JPEG o WebP.');
   files.push(...chosen);
   notify('');
   syncForm();
@@ -461,7 +501,11 @@ function readData(file) {
   });
 }
 async function filePart(file) {
-  if (/\.(txt|md|csv|json)$/i.test(file.name)) return {type:'text', text: file.name + '\n' + await file.text()};
+  if (/\.(txt|md|csv|tsv|json|xml|ya?ml|log|html?)$/i.test(file.name)) return {type:'text', text: file.name + '\n' + (await file.text()).slice(0, 400_000)};
+  if (officeTypes.test(file.name)) {
+    try { return {type:'text', text: file.name + '\n' + await extractOfficeText(file.name, await file.arrayBuffer())}; }
+    catch (error) { throw new Error(error.message || 'No se pudo leer ' + file.name + '.'); }
+  }
   const data = await readData(file);
   if (/\.pdf$/i.test(file.name)) return {type:'file', file:{filename:file.name, file_data:data}};
   return {type:'image_url', image_url:{url:data}};

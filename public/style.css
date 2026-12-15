@@ -1447,3 +1447,12 @@ html[data-theme=dark] .benchmark-astra .benchmark-name,html[data-theme=dark] .be
 }
 
 }
+
+.file-downloads { display:flex; flex-wrap:wrap; gap:10px; margin:14px 0 4px; }
+.file-download { display:inline-flex; align-items:center; gap:10px; padding:10px 14px; border:1px solid var(--line, #d9d3ee); border-radius:12px; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.file-download:hover:not(:disabled) { border-color:#7346e7; background:rgba(115,70,231,.08); }
+.file-download:disabled { opacity:.6; cursor:progress; }
+.file-download svg { width:20px; height:20px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.file-download span { display:flex; flex-direction:column; min-width:0; }
+.file-download b { overflow-wrap:anywhere; font-weight:600; }
+.file-download small { opacity:.7; }

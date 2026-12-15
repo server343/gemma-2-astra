@@ -80,23 +80,33 @@ async function startSession(account) {
   sessionVersion++;
   user = account;
   $('#accountEmail').textContent = user.email;
-  const response = await apiRequest('/api/conversations');
-  if (!response.ok) throw new Error('No se pudo cargar el historial.');
-  const history = await readApiResponse(response);
-  if (!Array.isArray(history.chats)) throw new Error('El historial recibido no es válido.');
-  chats = history.chats;
+  chats = [];
   activeId = null;
+  // La sesión ya es válida: se entra siempre y el historial se carga aparte,
+  // para que un fallo al leerlo no impida iniciar sesión.
+  showAccess(false);
+  render();
+  const version = sessionVersion;
+  try {
+    const response = await apiRequest('/api/conversations');
+    if (!response.ok) throw new Error('No se pudo cargar el historial.');
+    const history = await readApiResponse(response);
+    if (!Array.isArray(history.chats)) throw new Error('El historial recibido no es válido.');
+    if (version !== sessionVersion) return;
+    chats = history.chats;
+  } catch (error) {
+    if (version === sessionVersion) notify(error.message || 'No se pudo cargar el historial.');
+    return;
+  }
   let previous = [];
   try { previous = JSON.parse(localStorage.getItem(historyKey) || '[]'); } catch {}
   if (Array.isArray(previous) && previous.length && confirm('Hay conversaciones guardadas en este navegador. ¿Quieres importarlas a esta cuenta?')) {
     for (const chat of previous) {
       if (!chat || typeof chat.id !== 'string' || typeof chat.title !== 'string' || !Array.isArray(chat.messages) || chats.some(item => item.id === chat.id)) continue;
-      await saveChat(chat);
-      chats.unshift(chat);
+      try { await saveChat(chat); chats.unshift(chat); } catch {}
     }
     localStorage.removeItem(historyKey);
   }
-  showAccess(false);
   render();
 }
 function setAuthMode(create) {

@@ -135,10 +135,8 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
       if (path === '/api/conversations' && request.method === 'GET') {
         const chats = [];
         for await (const page of store.list({prefix,paginate:true})) {
-          for (const blob of page.blobs) {
-            const chat = await store.get(blob.key,{type:'json'});
-            if (chat && !chat.deleted) chats.push(chat);
-          }
+          const loaded = await Promise.all(page.blobs.map(blob => store.get(blob.key,{type:'json'}).catch(() => null)));
+          for (const chat of loaded) if (chat && !chat.deleted) chats.push(chat);
         }
         chats.sort((a,b)=>b.updated-a.updated);
         return send(200,{chats});

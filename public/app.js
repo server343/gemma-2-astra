@@ -20,7 +20,7 @@ function rememberAccount(email, force = false) {
   const known = readKnown();
   if (!force && known[key]) return;
   known[key] = Date.now();
-  try { localStorage.setItem(knownKey, JSON.stringify(known)); } catch {}
+  window.astraConsent?.store(knownKey, JSON.stringify(known));
 }
 // Si el navegador recuerda haber creado esta cuenta antes de que el servidor creara su base de datos actual,
 // la cuenta se perdió en un reinicio del servidor (no es un error de contraseña).
@@ -104,6 +104,7 @@ async function startSession(account) {
   sessionVersion++;
   user = account;
   $('#accountEmail').textContent = user.email;
+  document.dispatchEvent(new CustomEvent('astra-plan', {detail:{plan:user.plan || 'free'}}));
   chats = [];
   activeId = null;
   // La sesión ya es válida: se entra siempre y el historial se carga aparte,
@@ -200,6 +201,7 @@ $('#logout').onclick = async () => {
   await authRequest('/api/logout', {});
   sessionVersion++;
   user = null;
+  document.dispatchEvent(new CustomEvent('astra-plan', {detail:{plan:null}}));
   chats = [];
   activeId = null;
   files = [];
@@ -590,7 +592,8 @@ $('#attachBtn').onclick = () => $('#upload').click();
 $('#upload').onchange = event => {
   const chosen = Array.from(event.target.files);
   event.target.value = '';
-  if (files.length + chosen.length > 3) return notify('Puedes adjuntar hasta 3 archivos por mensaje.');
+  const maxFiles = user?.plan === 'pro' ? 6 : 3;
+  if (files.length + chosen.length > maxFiles) return notify('Puedes adjuntar hasta ' + maxFiles + ' archivos por mensaje.' + (maxFiles === 3 ? ' Con PRO, hasta 6.' : ''));
   if (chosen.some(file => legacyTypes.test(file.name))) return notify('Ese formato antiguo no se puede leer. Guárdalo como .docx, .pptx, .xlsx o PDF y vuelve a adjuntarlo.');
   if (chosen.some(file => file.size > (officeTypes.test(file.name) ? 15 : 3) * 1024 * 1024)) return notify('Cada archivo debe pesar como máximo 3 MiB (15 MiB en Word, PowerPoint y Excel).');
   if (chosen.some(file => !/\.(pdf|docx|pptx|xlsx|txt|md|csv|tsv|json|xml|ya?ml|log|html?|png|jpe?g|webp)$/i.test(file.name))) return notify('Elige un archivo PDF, Word, PowerPoint, Excel, de texto, PNG, JPEG o WebP.');

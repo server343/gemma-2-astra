@@ -1612,3 +1612,97 @@ html[data-theme=dark] .message.auto { background: #25202b; border-color: #4a3f58
 
 .doc-card.old { opacity: .62; }
 .doc-card.old:hover { opacity: 1; }
+
+/* ===== Planes, cookies y pie legal ===== */
+.link-button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; opacity: .85; }
+.link-button:hover { opacity: 1; color: #6a3fd6; }
+.auth-footer { display: flex; justify-content: center; gap: 10px; margin-top: 26px; color: var(--muted); font-size: 12.5px; }
+.auth-footer button { padding: 4px 2px; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.auth-footer button:hover { color: var(--accent); }
+#plansOpen { display: flex; align-items: center; gap: 10px; width: calc(100% - 20px); margin: 0 10px 4px; padding: 10px 12px; border-radius: 10px; background: transparent; color: #cfc8dc; font-size: 13.5px; text-align: left; }
+#plansOpen:hover, #plansOpen:focus-visible { background: #ffffff12; color: #fff; }
+#plansOpen svg { width: 17px; height: 17px; }
+#plansOpen em { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: linear-gradient(135deg,#8f63ee,#6a3fd6); color: #fff; font-size: 10.5px; font-style: normal; font-weight: 700; letter-spacing: .05em; }
+body[data-plan=pro] #accountPlan { color: #d8c4ff; font-weight: 700; }
+body[data-plan=pro] #accountPlan::before { content: "★ "; }
+
+#plansDialog, #cookieDialog { width: min(880px, calc(100% - 28px)); max-height: calc(100dvh - 32px); padding: 0; overflow: auto; border: 1px solid #dcd3df; border-radius: 20px; color: var(--ink); background: #fbfaf6; box-shadow: 0 28px 100px #17112255; overscroll-behavior: contain; }
+#cookieDialog { width: min(720px, calc(100% - 28px)); }
+#plansDialog::backdrop, #cookieDialog::backdrop { background: #21193099; backdrop-filter: blur(5px); }
+.plans-head { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; padding: 15px 28px; border-bottom: 1px solid #e6dfe4; background: #fbfaf6; }
+.plans-eyebrow { color: #66526d; font-size: 10.5px; font-weight: 700; letter-spacing: .12em; }
+#plansClose, #cookieClose { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid #ded5e2; border-radius: 50%; background: transparent; color: inherit; font-size: 24px; line-height: 1; }
+#plansClose:hover, #cookieClose:hover { background: #ece3f4; }
+.plans-body { padding: 26px 28px 30px; }
+.plans-body h2 { margin: 0; font-family: var(--display); font-size: clamp(26px, 4vw, 36px); font-weight: 650; letter-spacing: -.03em; line-height: 1.15; }
+.plans-lead { margin: 10px 0 0; color: var(--muted); font-size: 15px; line-height: 1.6; }
+.plans-region { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 22px 0 18px; font-size: 13px; }
+.plans-region label { font-weight: 650; }
+.plans-region select { max-width: 100%; padding: 8px 12px; border: 1px solid #d9d0ee; border-radius: 10px; background: #fff; color: inherit; font: inherit; }
+#plansRegionNote { color: var(--muted); }
+.plans-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.plan-card { position: relative; display: flex; flex-direction: column; padding: 24px; border: 1px solid #e0daee; border-radius: 18px; background: #fff; }
+.plan-card.featured { border: 2px solid #7b52d3; background: linear-gradient(180deg,#f7f3ff,#fff 45%); box-shadow: 0 14px 40px #6a3fd622; }
+.plan-card header { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.plan-card h3 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
+.plan-badge, .plan-current { margin-left: auto; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.plan-badge { background: linear-gradient(135deg,#8f63ee,#6a3fd6); color: #fff; }
+.plan-current { background: #e8f5ef; color: #13795b; }
+.plan-price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin: 16px 0 4px; }
+.plan-price strong { font-size: clamp(30px, 4.5vw, 40px); font-weight: 700; letter-spacing: -.04em; line-height: 1; }
+.plan-price span { color: var(--muted); font-size: 14px; }
+.plan-tag { min-height: 2.8em; margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.plan-features { margin: 0 0 20px; padding: 0; list-style: none; font-size: 14px; line-height: 1.5; }
+.plan-features li { position: relative; padding: 6px 0 6px 26px; }
+.plan-features li::before { position: absolute; left: 0; top: 7px; content: "✓"; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: #efe9fc; color: #6a3fd6; font-size: 11px; font-weight: 700; }
+.plan-features li.soon { color: var(--muted); }
+.plan-features li.soon::before { content: "…"; background: #f0eef3; color: #8b8498; }
+#upgradeButton { margin-top: auto; padding: 13px 16px; border-radius: 12px; background: linear-gradient(135deg,#8f63ee,#6a3fd6); color: #fff; font-size: 15px; font-weight: 650; }
+#upgradeButton:disabled { opacity: .55; cursor: not-allowed; }
+#upgradeNote { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; text-align: center; }
+.plans-fine { margin: 18px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+
+#cookieBanner { position: fixed; z-index: 60; left: 20px; bottom: 20px; width: min(460px, calc(100% - 40px)); padding: 18px 20px; border: 1px solid #ddd5ec; border-radius: 18px; background: #fff; color: var(--ink); box-shadow: 0 18px 60px #2d1a5030; }
+#cookieBanner[hidden] { display: none; }
+.cookie-text b { font-size: 15px; letter-spacing: -.01em; }
+.cookie-text p { margin: 6px 0 14px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.cookie-actions, .cookie-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cookie-actions button, .cookie-dialog-actions button { flex: 1 1 auto; padding: 10px 14px; border: 1px solid #d9d0ee; border-radius: 10px; background: transparent; color: inherit; font-size: 13px; font-weight: 650; }
+.cookie-actions button:hover, .cookie-dialog-actions button:hover { background: rgba(115,70,231,.08); border-color: #7346e7; }
+.cookie-actions .primary, .cookie-dialog-actions .primary { border-color: transparent; background: linear-gradient(135deg,#8f63ee,#6a3fd6); color: #fff; }
+.cookie-actions .primary:hover, .cookie-dialog-actions .primary:hover { background: linear-gradient(135deg,#8f63ee,#6a3fd6); filter: brightness(1.08); }
+.cookie-options { display: grid; gap: 10px; margin: 20px 0; }
+.cookie-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid #e0daee; border-radius: 14px; background: #fff; }
+.cookie-option span { display: flex; flex-direction: column; gap: 3px; }
+.cookie-option small { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.cookie-option input { width: 40px; height: 22px; flex: none; accent-color: #6a3fd6; }
+.cookie-option em { flex: none; color: var(--muted); font-size: 12px; font-style: normal; }
+.cookie-option.off { opacity: .75; }
+.cookie-table-wrap { overflow-x: auto; border: 1px solid #e0daee; border-radius: 12px; }
+.cookie-table { width: 100%; border-collapse: collapse; font-size: 12.5px; background: #fff; }
+.cookie-table :is(th, td) { padding: 9px 12px; border-bottom: 1px solid #eee9f4; text-align: left; vertical-align: top; }
+.cookie-table th { background: #f4f0fb; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; }
+.cookie-table tr:last-child td { border-bottom: 0; }
+.cookie-table code { font-size: 11.5px; overflow-wrap: anywhere; }
+.cookie-dialog-actions { margin-top: 20px; justify-content: flex-end; }
+.cookie-dialog-actions button { flex: 0 1 auto; }
+@media (max-width: 760px) {
+  .plans-grid { grid-template-columns: 1fr; }
+  .plans-body { padding: 20px 18px 24px; }
+  .plans-head { padding: 12px 18px; }
+  #cookieBanner { left: 10px; right: 10px; bottom: 10px; width: auto; }
+}
+html[data-theme=dark] :is(#plansDialog, #cookieDialog) { background: var(--paper); border-color: var(--line); }
+html[data-theme=dark] .plans-head { background: var(--paper); border-color: var(--line); }
+html[data-theme=dark] .plans-eyebrow { color: var(--muted); }
+html[data-theme=dark] .plan-card, html[data-theme=dark] .cookie-option, html[data-theme=dark] .cookie-table, html[data-theme=dark] #cookieBanner, html[data-theme=dark] .plans-region select { background: #25202b; border-color: #3a3144; }
+html[data-theme=dark] .plan-card.featured { background: linear-gradient(180deg,#2e2540,#25202b 45%); border-color: #8b64d8; box-shadow: 0 14px 40px #00000040; }
+html[data-theme=dark] .plan-features li::before { background: #35294a; color: #c4a6ff; }
+html[data-theme=dark] .plan-features li.soon::before { background: #332d3a; color: #9a8fa8; }
+html[data-theme=dark] .plan-current { background: #1f3a30; color: #7fd1b2; }
+html[data-theme=dark] .cookie-table th { background: #2f2740; }
+html[data-theme=dark] :is(.cookie-table-wrap, .cookie-table :is(th, td)) { border-color: #3a3144; }
+html[data-theme=dark] :is(#plansClose, #cookieClose, .cookie-actions button, .cookie-dialog-actions button) { border-color: #4a3f58; }
+html[data-theme=dark] body[data-plan=pro] #accountPlan { color: #d8c4ff; }
+.plan-card header { height: auto; padding: 0; border: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+html[data-theme=dark] .plan-card header { background: none; }

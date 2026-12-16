@@ -12,6 +12,7 @@ import { allowedOrigin, clientAddress, securityHeaders } from './deployment.js';
 import { createApi } from './netlify/lib/api.js';
 import { kvFromEnvironment } from './kv-store.js';
 import { storageStatus, databaseCreatedAt, startedAt } from './accounts.js';
+import { limitsFor } from './plans.js';
 
 const publicRoot = fileURLToPath(new URL('./public/', import.meta.url));
 const complete = createRouter();
@@ -63,7 +64,7 @@ function validPart(part) {
 
 async function chat(req, res, user) {
   if (!allowedOrigin(req)) throw problem(403, 'Origen no permitido.');
-  checkChatLimit(user.id);
+  checkChatLimit(user.id, limitsFor(user.plan).chatPerMinute);
   if (!req.headers['content-type']?.startsWith('application/json')) throw problem(415, 'Se requiere una petición JSON.');
   let size = 0;
   const chunks = [];
@@ -82,6 +83,9 @@ async function chat(req, res, user) {
         m.role === 'user' && Array.isArray(m.content) && m.content.length > 0 && m.content.length <= 8 && m.content.every(validPart)))) {
     throw problem(400, 'Revisa los mensajes y el formato de los adjuntos.');
   }
+  const allowedFiles = limitsFor(user.plan).filesPerMessage;
+  const sentFiles = Array.isArray(messages.at(-1).content) ? messages.at(-1).content.length - 1 : 0;
+  if (sentFiles > allowedFiles) throw problem(403, 'Tu plan permite hasta ' + allowedFiles + ' archivos por mensaje.' + (user.plan === 'free' ? ' Con PRO puedes adjuntar hasta ' + limitsFor('pro').filesPerMessage + '.' : ''));
   if (!process.env.OPENROUTER_API_KEY && !process.env.NVIDIA_API_KEY && !process.env.GROQ_API_KEY) throw problem(503, 'Configura una clave API en el servidor.');
   const controller = new AbortController();
   res.on('close', () => controller.abort());
@@ -112,7 +116,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/chat' && req.method === 'POST') { return await chat(req, res, requireUser(req)); }
     if (url.pathname === '/api/transcribe' && req.method === 'POST') {
       if (!allowedOrigin(req)) throw problem(403,'Origen no permitido.');
-      checkChatLimit(requireUser(req).id);
+      { const user = requireUser(req); checkChatLimit(user.id, limitsFor(user.plan).chatPerMinute); }
       if (!req.headers['content-type']?.startsWith('application/json')) throw problem(415,'Se requiere JSON.');
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > 4_500_000) throw problem(413,'Audio demasiado largo.'); chunks.push(chunk); }

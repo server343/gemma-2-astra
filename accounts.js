@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scrypt, timingSafeEqual, createHash, randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { allowedOrigin, clientAddress } from './deployment.js';
+import { planFor, countryFromRequest, createRatesLoader, pricingResponse } from './plans.js';
 import { statSync } from 'node:fs';
 import path from 'node:path';
 
@@ -41,20 +42,22 @@ function throttle(map, key, max) {
   if (map.size > 5000) for (const [name, times] of map) if (!times.some(time => time > now - 60_000)) map.delete(name);
 }
 const fail = (status, message) => Object.assign(new Error(message), {status});
+const loadRates = createRatesLoader();
 const session = req => {
   const token = /(?:^|;\s*)astra_session=([a-f0-9]+)/.exec(req.headers.cookie || '')?.[1];
   if (!token) return null;
-  return db.prepare('SELECT users.id, users.email FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token=? AND sessions.expires>?').get(digest(token), Date.now());
+  const row = db.prepare('SELECT users.id, users.email FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token=? AND sessions.expires>?').get(digest(token), Date.now());
+  return row ? {...row, plan:planFor(row.email)} : null;
 };
 export function requireUser(req) {
   const user = session(req);
   if (!user) throw fail(401, 'Inicia sesión para continuar.');
   return user;
 }
-export function checkChatLimit(userId) {
+export function checkChatLimit(userId, perMinute = 20) {
   const window = Math.floor(Date.now() / 60_000);
   const row = db.prepare('INSERT INTO chat_limits VALUES(?,?,1) ON CONFLICT(user_id) DO UPDATE SET count=CASE WHEN window=excluded.window THEN count+1 ELSE 1 END, window=excluded.window RETURNING count').get(userId,window);
-  if (row.count > 20) throw fail(429,'Has enviado demasiados mensajes. Espera un minuto.');
+  if (row.count > perMinute) throw fail(429,'Has enviado demasiados mensajes. Espera un minuto.');
 }
 async function body(req, limit = 40 * 1024 * 1024) {
   if (!req.headers['content-type']?.startsWith('application/json')) throw fail(415,'Se requiere JSON.');
@@ -75,6 +78,7 @@ function cookie(res, token) {
 export async function accountApi(req, res, url) {
   if (!allowedOrigin(req)) throw fail(403,'Origen no permitido.');
   const send = (status, value) => { res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}); res.end(JSON.stringify(value)); };
+  if (url.pathname === '/api/pricing' && req.method === 'GET') return send(200, await pricingResponse({country:countryFromRequest(name => req.headers[name]), loadRates}));
   if (url.pathname === '/api/session' && req.method === 'GET') return send(200,{user:session(req) ?? null, dbCreated:databaseCreatedAt, ...(storageStatus.persistent ? {} : {storage:'ephemeral'})});
   if (url.pathname === '/api/logout' && req.method === 'POST') {
     const token = /(?:^|;\s*)astra_session=([a-f0-9]+)/.exec(req.headers.cookie || '')?.[1];
@@ -106,7 +110,7 @@ export async function accountApi(req, res, url) {
     db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
     db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(token),user.id,Date.now()+2592000000);
     cookie(res,token);
-    return send(200,{user:{id:user.id,email:user.email}});
+    return send(200,{user:{id:user.id,email:user.email,plan:planFor(user.email)}});
   }
   if (!url.pathname.startsWith('/api/conversations')) return false;
   const user = requireUser(req);

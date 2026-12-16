@@ -3,8 +3,10 @@ import { promisify } from 'node:util';
 import { securityHeaders } from '../../deployment.js';
 import { chatStream } from '../../completion-stream.js';
 import { transcribeAudio } from '../../speech.js';
+import { planFor, limitsFor, countryFromRequest, createRatesLoader, pricingResponse } from '../../plans.js';
 
 const derive = promisify(scrypt);
+const proFiles = () => limitsFor('pro').filesPerMessage;
 const hash = value => createHash('sha256').update(value).digest('hex');
 const cookieName = '__Host-astra_session';
 const sessionLife = 7 * 86400_000;
@@ -71,7 +73,7 @@ async function limit(store, identity, maximum, now) {
   throw error(429,'Hay demasiadas solicitudes simultáneas. Inténtalo en un momento.');
 }
 
-export function createApi({getStore, complete, origin, now = Date.now, transcribe = transcribeAudio}) {
+export function createApi({getStore, complete, origin, now = Date.now, transcribe = transcribeAudio, rates = createRatesLoader({now})}) {
   return async (request, context = {}) => {
     const responseHeaders = headers();
     const send = (status, data) => new Response(JSON.stringify(data),{status,headers:responseHeaders});
@@ -81,13 +83,15 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
       const store = getStore();
       const sessionToken = new RegExp('(?:^|;\\s*)' + cookieName + '=([a-f0-9]{64})(?:;|$)').exec(request.headers.get('cookie') || '')?.[1];
       const session = sessionToken ? await store.get('sessions/' + hash(sessionToken),{type:'json'}) : null;
-      const user = session && session.expires > now() ? {id:session.userId,email:session.email} : null;
+      const user = session && session.expires > now() ? {id:session.userId,email:session.email,plan:planFor(session.email)} : null;
+      const limits = limitsFor(user?.plan);
       if (path === '/api/session' && request.method === 'GET') return send(200,{user});
       if (path === '/api/logout' && request.method === 'POST') {
         if (sessionToken) await store.delete('sessions/' + hash(sessionToken));
         responseHeaders.set('Set-Cookie',cookie('',0));
         return send(200,{ok:true});
       }
+      if (path === '/api/pricing' && request.method === 'GET') return send(200,await pricingResponse({country:countryFromRequest(name => request.headers.get(name),context),loadRates:rates}));
       if (['/api/login','/api/register'].includes(path) && request.method === 'POST') {
         const address = context.ip || 'unknown';
         await limit(store,'auth-ip:' + address,20,now());
@@ -112,7 +116,7 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
         await store.setJSON('sessions/' + hash(token),{userId:account.id,email:account.email,expires:now()+sessionLife});
         if (sessionToken) await store.delete('sessions/' + hash(sessionToken));
         responseHeaders.set('Set-Cookie',cookie(token));
-        return send(200,{user:{id:account.id,email:account.email}});
+        return send(200,{user:{id:account.id,email:account.email,plan:planFor(account.email)}});
       }
       if (!user) throw error(401,'Inicia sesión para continuar.');
       if (path === '/api/transcribe' && request.method === 'POST') {
@@ -120,9 +124,11 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
         return send(200,await transcribe(await readBody(request),request.signal));
       }
       if (path === '/api/chat' && request.method === 'POST') {
-        await limit(store,'chat:' + user.id,20,now());
+        await limit(store,'chat:' + user.id,limits.chatPerMinute,now());
         const data = await readBody(request);
         if (!validMessages(data.messages) || !data.messages.length || data.messages.at(-1).role !== 'user') throw error(400,'Revisa el formato de los mensajes.');
+        const sentFiles = Array.isArray(data.messages.at(-1).content) ? data.messages.at(-1).content.length - 1 : 0;
+        if (sentFiles > limits.filesPerMessage) throw error(403,'Tu plan permite hasta ' + limits.filesPerMessage + ' archivos por mensaje.' + (user.plan === 'free' ? ' Con PRO puedes adjuntar hasta ' + proFiles() + '.' : ''));
         const signal = AbortSignal.any([request.signal,AbortSignal.timeout(50_000)]);
         if (data.stream === true) {
           responseHeaders.set('Content-Type','application/x-ndjson; charset=utf-8');

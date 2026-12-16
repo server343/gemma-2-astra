@@ -21,12 +21,14 @@
     preference = ['light','dark'].includes(event.newValue) ? event.newValue : 'system';
     apply();
   });
+  // Si el usuario acepta las preferencias más tarde, se guarda el tema que ya estaba usando.
+  document.addEventListener('astra-consent-change', () => { if (window.astraConsent?.allows('preferences')) window.astraConsent.store(key, preference); });
   document.addEventListener('DOMContentLoaded', () => {
     apply();
     document.querySelectorAll('.theme-select').forEach(select => {
       select.addEventListener('change', () => {
         preference = select.value;
-        try { localStorage.setItem(key, preference); } catch {}
+        window.astraConsent?.store(key, preference);
         apply();
       });
     });

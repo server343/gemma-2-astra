@@ -1619,10 +1619,6 @@ html[data-theme=dark] .message.auto { background: #25202b; border-color: #4a3f58
 .auth-footer { display: flex; justify-content: center; gap: 10px; margin-top: 26px; color: var(--muted); font-size: 12.5px; }
 .auth-footer button { padding: 4px 2px; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .auth-footer button:hover { color: var(--accent); }
-#plansOpen { display: flex; align-items: center; gap: 10px; width: calc(100% - 20px); margin: 0 10px 4px; padding: 10px 12px; border-radius: 10px; background: transparent; color: #cfc8dc; font-size: 13.5px; text-align: left; }
-#plansOpen:hover, #plansOpen:focus-visible { background: #ffffff12; color: #fff; }
-#plansOpen svg { width: 17px; height: 17px; }
-#plansOpen em { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: linear-gradient(135deg,#8f63ee,#6a3fd6); color: #fff; font-size: 10.5px; font-style: normal; font-weight: 700; letter-spacing: .05em; }
 body[data-plan=pro] #accountPlan { color: #d8c4ff; font-weight: 700; }
 body[data-plan=pro] #accountPlan::before { content: "★ "; }
 
@@ -1706,3 +1702,21 @@ html[data-theme=dark] :is(#plansClose, #cookieClose, .cookie-actions button, .co
 html[data-theme=dark] body[data-plan=pro] #accountPlan { color: #d8c4ff; }
 .plan-card header { height: auto; padding: 0; border: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 html[data-theme=dark] .plan-card header { background: none; }
+
+/* Botones de la barra lateral con medidas idénticas (Planes y precios / Acerca de). */
+#plansOpen, #aboutOpen { display:flex; align-items:center; gap:10px; width:100%; margin:8px 0 0; padding:11px 12px; border-radius:9px; background:transparent; color:#d5cfe3; font-size:13px; text-align:left; }
+#aboutOpen { margin-top:2px; }
+#plansOpen:hover, #plansOpen:focus-visible, #aboutOpen:hover, #aboutOpen:focus-visible { background:#ffffff12; color:#fff; }
+.side-glyph { display:inline-grid; place-items:center; width:16px; flex:none; font-size:14px; line-height:1; }
+#plansOpen em { margin-left:auto; padding:2px 8px; border-radius:999px; background:linear-gradient(135deg,#8f63ee,#6a3fd6); color:#fff; font-size:10.5px; font-style:normal; font-weight:700; letter-spacing:.05em; }
+
+/* Botón de cerrar de los diálogos: mismo aspecto que el de «Acerca de», con color fijo en cada tema. */
+.plans-head { padding: 17px 30px; }
+#plansClose, #cookieClose { color:#49314e; background:transparent; transition:background .15s, transform .15s; }
+#plansClose:hover, #cookieClose:hover { background:#ece3f4; color:#49314e; transform:rotate(5deg); }
+#plansClose:focus-visible, #cookieClose:focus-visible { outline:2px solid #6635d4; outline-offset:3px; }
+html[data-theme=dark] :is(#plansClose, #cookieClose) { color:#ddc8ee; border-color:#594260; }
+html[data-theme=dark] :is(#plansClose, #cookieClose):hover { background:#35283e; color:#ddc8ee; }
+html[data-theme=dark] :is(#plansClose, #cookieClose):focus-visible { outline-color:#b897ff; }
+.plans-body { padding: 28px 30px 32px; }
+@media (max-width: 760px) { .plans-head { padding: 12px 20px; } .plans-body { padding: 20px 20px 24px; } }

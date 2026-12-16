@@ -11,9 +11,13 @@ export async function transcribeAudio(data, signal, request = fetch) {
   body.set('file',new Blob([bytes],{type:data.mime}),'turn.'+extension);
   body.set('model',process.env.GROQ_STT_MODEL || 'whisper-large-v3-turbo');
   body.set('response_format','json');
-  body.set('language',process.env.GROQ_STT_LANGUAGE || 'es');
+  const languages = ['es', 'ca', 'en', 'fr', 'de', 'it', 'pt'];
+  const language = languages.includes(data.language) ? data.language : data.language === 'auto' ? '' : (process.env.GROQ_STT_LANGUAGE ?? 'es');
+  if (language) body.set('language',language);
   body.set('temperature','0');
-  body.set('prompt','Conversación en español con un asistente llamado Astra.');
+  // El contexto (la última respuesta de Astra y los nombres propios) ayuda a acertar con nombres y términos.
+  const context = typeof data.context === 'string' ? data.context.replace(/\s+/g,' ').trim().slice(-300) : '';
+  body.set('prompt',(context ? context + ' ' : '') + 'Conversación con un asistente llamado Astra de Gemma AI.');
   const response = await request('https://api.groq.com/openai/v1/audio/transcriptions',{
     method:'POST',headers:{Authorization:'Bearer '+process.env.GROQ_API_KEY},body,
     signal:AbortSignal.any([signal,AbortSignal.timeout(25_000)])
@@ -21,7 +25,7 @@ export async function transcribeAudio(data, signal, request = fetch) {
   const result = await response.json().catch(()=>({}));
   if (!response.ok) throw fail(response.status===429?429:503,response.status===429?'La transcripción ha alcanzado su cuota. Espera un momento.':'No se pudo transcribir el audio. Inténtalo otra vez.');
   if (typeof result.text !== 'string' || result.text.length > 12000) throw fail(502,'La transcripción no es válida.');
-  const text = result.text.trim();
+  const text = result.text.replace(/(\b[\p{L}\p{N}']+(?:\s+[\p{L}\p{N}']+){0,5}?)(?:[\s,.]+\1\b){3,}/giu, '$1').trim();
   // Whisper inventa frases típicas de vídeos cuando solo hay silencio o ruido: se descartan.
   if (/^(?:¡?gracias por (?:ver|vernos|su atención)[^.]*[.!]?|subt[ií]tulos? (?:realizados?|por|de).*|suscr[ií]bete[^.]*|amara\.org[^.]*|\.+|♪+)$/i.test(text) && text.length < 90) return {text:''};
   return {text};

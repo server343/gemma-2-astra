@@ -131,7 +131,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/transcribe' && req.method === 'POST') {
       if (!allowedOrigin(req)) throw problem(403,'Origen no permitido.');
-      { const user = requireUser(req); checkChatLimit(user.id, limitsFor(user.plan).chatPerMinute); }
+      { const user = requireUser(req); checkChatLimit('stt:' + user.id, limitsFor(user.plan).sttPerMinute); }
       if (!req.headers['content-type']?.startsWith('application/json')) throw problem(415,'Se requiere JSON.');
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > 4_500_000) throw problem(413,'Audio demasiado largo.'); chunks.push(chunk); }

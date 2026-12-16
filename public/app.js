@@ -817,6 +817,8 @@ async function submitMessage(event, voiceTurn = false) {
 $('#composer').onsubmit = event=>{void submitMessage(event);};
 const voice = new VoiceController({
   request:apiRequest, error:notify,
+  // La última respuesta de Astra ayuda a la transcripción a acertar nombres y términos.
+  context:()=>{ const chat = chats.find(item => item.id === activeId); const last = chat?.messages.findLast(item => item.role === 'assistant'); return last ? contentText(last.content).replace(/```[\s\S]*?```/g,' ').replace(/[#*_`>|]/g,' ').slice(-220) : ''; },
   interrupt:()=>pending.get(activeId)?.abort(),
   submit:text=>{
     if (!user || pending.has(activeId)) { voice.reset(); return; }

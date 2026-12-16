@@ -128,7 +128,7 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
         return new Response(audio,{status:200,headers});
       }
       if (path === '/api/transcribe' && request.method === 'POST') {
-        await limit(store,'speech:' + user.id,10,now());
+        await limit(store,'speech:' + user.id,limits.sttPerMinute,now());
         return send(200,await transcribe(await readBody(request),request.signal));
       }
       if (path === '/api/chat' && request.method === 'POST') {

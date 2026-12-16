@@ -2,8 +2,8 @@
 import { PRO_PRICE_EUR, fallbackRates, pricesFor, currencyForCountry } from './public/pricing.js';
 
 export const plans = {
-  free:{id:'free', name:'Gratis', chatPerMinute:20, filesPerMessage:3, speakPerMinute:40},
-  pro:{id:'pro', name:'PRO', chatPerMinute:60, filesPerMessage:6, speakPerMinute:120}
+  free:{id:'free', name:'Gratis', chatPerMinute:20, filesPerMessage:3, speakPerMinute:40, sttPerMinute:30},
+  pro:{id:'pro', name:'PRO', chatPerMinute:60, filesPerMessage:6, speakPerMinute:120, sttPerMinute:90}
 };
 export const limitsFor = plan => plans[plan] || plans.free;
 

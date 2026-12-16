@@ -5,16 +5,16 @@ import { BargeIn } from './bargein.js';
 const settingsKey = 'astra-voice';
 
 export class VoiceController {
-  constructor({request,submit,interrupt,error}) {
+  constructor({request,submit,interrupt,error,context}) {
     Object.assign(this,{submit,interrupt,error});
     const $ = selector => document.querySelector(selector);
     this.status = $('#voiceStatus'); this.mic = $('#voiceMic'); this.panel = $('#voicePanel'); this.close = $('#voiceClose'); this.stop = $('#voiceStop');
     this.continuous = $('#voiceContinuous'); this.sound = $('#voiceSound'); this.live = $('#voiceTranscript');
-    this.orb = $('#voiceOrb'); this.engineLabel = $('#voiceEngine'); this.voiceSelect = $('#voiceVoice'); this.speed = $('#voiceSpeed'); this.speedValue = $('#voiceSpeedValue'); this.barge = $('#voiceBarge');
+    this.orb = $('#voiceOrb'); this.engineLabel = $('#voiceEngine'); this.voiceSelect = $('#voiceVoice'); this.speed = $('#voiceSpeed'); this.speedValue = $('#voiceSpeedValue'); this.barge = $('#voiceBarge'); this.language = $('#voiceLanguage');
     this.tts = new Speech({request,onSpeaking:()=>this.state('speaking'),onIdle:()=>this.idle(),onError:error});
     this.tts.onNotice = message => { error(message); this.refreshEngine(); };
     this.bargeIn = new BargeIn({onVoice:()=>{ this.bargeActive = false; void this.listen(); }});
-    this.stt = new TurnSTT({request,onState:state=>this.state(state),onError:message=>{this.reset();error(message);},onText:text=>{
+    this.stt = new TurnSTT({request,getContext:()=>context?.() || '',getLanguage:()=>this.language.value,onInterim:text=>{ if(this.phase==='listening'){ this.live.hidden = false; this.live.textContent = text + ' …'; } },onState:state=>this.state(state),onError:message=>{this.reset();error(message);},onText:text=>{
       this.live.textContent = text; this.live.hidden = false; this.state('thinking'); this.submit(text);
     }});
     this.mic.onclick = ()=>{
@@ -31,6 +31,7 @@ export class VoiceController {
     this.continuous.onchange = ()=>{if(!this.continuous.checked)clearTimeout(this.restart);};
     this.speed.oninput = ()=>{ this.applySettings(); this.saveSettings(); };
     this.voiceSelect.onchange = ()=>{ this.applySettings(); this.saveSettings(); };
+    this.language.onchange = ()=>this.saveSettings();
     this.barge.onchange = ()=>{ this.saveSettings(); if(!this.barge.checked){ this.bargeActive = false; this.bargeIn.stop(); } };
     if (!this.tts.supported) { this.sound.checked = false; this.sound.disabled = true; this.sound.title = 'Síntesis de voz no disponible en este navegador'; }
     this.loadSettings();
@@ -49,10 +50,11 @@ export class VoiceController {
     } catch { this.saved = {}; }
     if (Number(this.saved.speed) >= 0.8 && Number(this.saved.speed) <= 1.2) this.speed.value = String(this.saved.speed);
     this.barge.checked = Boolean(this.saved.barge);
+    if (['es','ca','en','auto'].includes(this.saved.language)) this.language.value = this.saved.language;
     this.speedValue.textContent = Number(this.speed.value).toFixed(2).replace('.', ',') + '×';
   }
   saveSettings() {
-    this.saved = {...this.saved, speed:Number(this.speed.value), barge:this.barge.checked, [this.tts.mode === 'neural' ? 'neuralVoice' : 'nativeVoice']:this.voiceSelect.value};
+    this.saved = {...this.saved, speed:Number(this.speed.value), barge:this.barge.checked, language:this.language.value, [this.tts.mode === 'neural' ? 'neuralVoice' : 'nativeVoice']:this.voiceSelect.value};
     window.astraConsent?.store(settingsKey, JSON.stringify(this.saved));
   }
   populateVoices() {

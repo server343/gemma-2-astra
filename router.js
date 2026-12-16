@@ -1,6 +1,6 @@
 import { readCompletion } from './completion-stream.js';
 
-const astraIdentity = 'Eres Gemma 2.1 Astra, versión mejorada de Gemma 2.0 Astra, creada por el grupo de código abierto Gemma AI (desarrolladores: Pol Valero García e Iván Armengol Roca). Menciónalo solo si es relevante.';
+const astraIdentity = 'Eres Gemma 2.1 Astra, versión mejorada de Gemma 2.0 Astra, creada por la empresa Gemma AI (desarrolladores: Pol Valero García e Iván Armengol Roca). Menciónalo solo si es relevante.';
 
 // Mensaje de sistema modular: las partes largas solo se envían cuando la conversación las necesita (ahorro de tokens).
 // El orden es estable (lo fijo primero) para que los proveedores puedan reutilizar el prefijo en caché.

@@ -11,6 +11,9 @@ export async function transcribeAudio(data, signal, request = fetch) {
   body.set('file',new Blob([bytes],{type:data.mime}),'turn.'+extension);
   body.set('model',process.env.GROQ_STT_MODEL || 'whisper-large-v3-turbo');
   body.set('response_format','json');
+  body.set('language',process.env.GROQ_STT_LANGUAGE || 'es');
+  body.set('temperature','0');
+  body.set('prompt','Conversación en español con un asistente llamado Astra.');
   const response = await request('https://api.groq.com/openai/v1/audio/transcriptions',{
     method:'POST',headers:{Authorization:'Bearer '+process.env.GROQ_API_KEY},body,
     signal:AbortSignal.any([signal,AbortSignal.timeout(25_000)])
@@ -18,19 +21,28 @@ export async function transcribeAudio(data, signal, request = fetch) {
   const result = await response.json().catch(()=>({}));
   if (!response.ok) throw fail(response.status===429?429:503,response.status===429?'La transcripción ha alcanzado su cuota. Espera un momento.':'No se pudo transcribir el audio. Inténtalo otra vez.');
   if (typeof result.text !== 'string' || result.text.length > 12000) throw fail(502,'La transcripción no es válida.');
-  return {text:result.text.trim()};
+  const text = result.text.trim();
+  // Whisper inventa frases típicas de vídeos cuando solo hay silencio o ruido: se descartan.
+  if (/^(?:¡?gracias por (?:ver|vernos|su atención)[^.]*[.!]?|subt[ií]tulos? (?:realizados?|por|de).*|suscr[ií]bete[^.]*|amara\.org[^.]*|\.+|♪+)$/i.test(text) && text.length < 90) return {text:''};
+  return {text};
 }
 
 // ---------- Síntesis de voz neuronal ----------
 // Proveedores compatibles: ElevenLabs (ELEVENLABS_API_KEY) o cualquier API con el formato de OpenAI
 // /audio/speech (TTS_API_KEY, TTS_BASE_URL, TTS_MODEL, TTS_VOICE). Sin claves, el navegador usa su propia voz.
 const openaiVoices = ['coral', 'nova', 'sage', 'shimmer', 'alloy', 'ash', 'ballad', 'echo', 'fable', 'onyx', 'verse'];
+const azureVoices = [['es-ES-ElviraNeural', 'Elvira (España)'], ['es-ES-AlvaroNeural', 'Álvaro (España)'], ['es-ES-XimenaNeural', 'Ximena (España)'], ['es-MX-DaliaNeural', 'Dalia (México)'], ['es-MX-JorgeNeural', 'Jorge (México)'], ['es-AR-ElenaNeural', 'Elena (Argentina)'], ['es-CO-SalomeNeural', 'Salomé (Colombia)']];
+const googleVoices = [['es-ES-Neural2-C', 'Lucía (España)'], ['es-ES-Neural2-F', 'Marcos (España)'], ['es-ES-Neural2-A', 'Marta (España)'], ['es-ES-Neural2-B', 'Pablo (España)'], ['es-ES-Neural2-E', 'Carmen (España)'], ['es-ES-Neural2-D', 'Elena (España)']];
+const withFirst = (list, wanted) => [...list.filter(([id]) => id === wanted), ...list.filter(([id]) => id !== wanted)].map(([id, name]) => ({id, name}));
 export function voiceConfig(env = process.env) {
   if (env.ELEVENLABS_API_KEY) {
     const voices = String(env.ELEVENLABS_VOICES || '').split(',').map(item => item.trim()).filter(Boolean).map(item => { const [name, id] = item.split(':'); return id ? {id:id.trim(), name:name.trim()} : null; }).filter(Boolean);
     const fallback = env.ELEVENLABS_VOICE_ID ? [{id:env.ELEVENLABS_VOICE_ID, name:'Voz de Astra'}] : [];
     return {neural:Boolean((voices.length ? voices : fallback).length), provider:'elevenlabs', voices:voices.length ? voices : fallback};
   }
+  // Azure Speech: las mismas voces neuronales que usa Microsoft Edge; la misma voz en cualquier dispositivo.
+  if (env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION) return {neural:true, provider:'azure', voices:withFirst(azureVoices, env.AZURE_SPEECH_VOICE || 'es-ES-ElviraNeural')};
+  if (env.GOOGLE_TTS_API_KEY) return {neural:true, provider:'google', voices:withFirst(googleVoices, env.GOOGLE_TTS_VOICE || 'es-ES-Neural2-C')};
   if (env.TTS_API_KEY) {
     const model = env.TTS_MODEL || 'gpt-4o-mini-tts';
     const wanted = env.TTS_VOICE || 'coral';
@@ -58,6 +70,26 @@ export async function synthesizeSpeech(data, signal, request = fetch, env = proc
       headers:{'xi-api-key':env.ELEVENLABS_API_KEY, 'Content-Type':'application/json', Accept:'audio/mpeg'},
       body:JSON.stringify({text, model_id:model, ...(/v2_5|v3/.test(model) && {language_code:'es'}), voice_settings:{stability:0.42, similarity_boost:0.8, style:0.3, use_speaker_boost:true, speed}})
     });
+  } else if (config.provider === 'azure') {
+    const xml = value => value.replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&apos;'}[char]));
+    const percent = Math.round((speed - 1) * 100);
+    const locale = voice.split('-').slice(0, 2).join('-');
+    response = await request('https://' + encodeURIComponent(env.AZURE_SPEECH_REGION) + '.tts.speech.microsoft.com/cognitiveservices/v1', {
+      method:'POST', signal:timeout,
+      headers:{'Ocp-Apim-Subscription-Key':env.AZURE_SPEECH_KEY, 'Content-Type':'application/ssml+xml', 'X-Microsoft-OutputFormat':'audio-24khz-48kbitrate-mono-mp3', 'User-Agent':'GemmaAstra'},
+      body:"<speak version='1.0' xml:lang='" + locale + "' xmlns='http://www.w3.org/2001/10/synthesis'><voice name='" + voice + "'><prosody rate='" + (percent >= 0 ? '+' : '') + percent + "%'>" + xml(text) + '</prosody></voice></speak>'
+    });
+  } else if (config.provider === 'google') {
+    response = await request('https://texttospeech.googleapis.com/v1/text:synthesize?key=' + encodeURIComponent(env.GOOGLE_TTS_API_KEY), {
+      method:'POST', signal:timeout, headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({input:{text}, voice:{languageCode:voice.split('-').slice(0, 2).join('-'), name:voice}, audioConfig:{audioEncoding:'MP3', speakingRate:speed, sampleRateHertz:24000}})
+    });
+    if (response.ok) {
+      const body = await response.json().catch(() => ({}));
+      const bytes = typeof body.audioContent === 'string' ? Buffer.from(body.audioContent, 'base64') : null;
+      if (!bytes || bytes.length < 200 || bytes.length > 3_000_000) throw fail(502, 'La voz devolvió un audio no válido.');
+      return {audio:new Uint8Array(bytes), type:'audio/mpeg'};
+    }
   } else {
     const base = String(env.TTS_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
     response = await request(base + '/audio/speech', {

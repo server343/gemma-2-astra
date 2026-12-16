@@ -100,7 +100,7 @@ async function chat(req, res, user) {
     json(res, 200, await complete(messages, controller.signal, true, undefined, {voice:payload.voice === true}));
   } catch (error) {
     if (error.status) throw error;
-    throw problem(503, controller.signal.aborted ? 'Se ha agotado el tiempo de espera.' : 'No se ha podido conectar con OpenRouter.');
+    throw problem(503, controller.signal.aborted ? 'Se ha agotado el tiempo de espera.' : 'Los modelos no han podido responder ahora mismo. Inténtalo de nuevo en unos segundos.');
   } finally { clearTimeout(timer); }
 }
 

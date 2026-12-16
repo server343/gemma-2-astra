@@ -38,7 +38,7 @@ export function selectVoice(voices, language = 'es-ES', preferred = '') {
   const score = voice =>
     (/natural|neural|premium|enhanced|online/i.test(voice.name)?300:0) + (/elvira|alvaro|álvaro|dalia|jorge|paloma|lucia|lucía|sonia|ximena|diego|paulina|monica|mónica/i.test(voice.name)?40:0) +
     (voice.lang.toLowerCase()===locale?100:0) +
-    (/google|online/i.test(voice.name)?60:0) + (voice.default?10:0);
+    (/google/i.test(voice.name)?280:0) + (/-network|-x-/i.test(voice.name)?250:0) + (/online/i.test(voice.name)?60:0) + (voice.default?10:0);
   return compatible.sort((a,b)=>score(b)-score(a))[0] || null;
 }
 

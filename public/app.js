@@ -13,7 +13,6 @@ const historyKey = 'astra-conversations-v1';
 let chats = [];
 let user = null;
 let registering = false;
-let ephemeralStorage = false;
 const knownKey = 'astra-known-accounts';
 const readKnown = () => { try { const value = JSON.parse(localStorage.getItem(knownKey) || '{}'); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
 function rememberAccount(email, force = false) {
@@ -182,7 +181,7 @@ $('#authForm').onsubmit = async event => {
     if (!registering && /incorrectos/.test(message)) {
       lostSince = await lostAccountSince($('#authEmail').value);
       if (lostSince) message = 'El servidor se reinició el ' + new Date(lostSince).toLocaleString('es-ES', {dateStyle:'long', timeStyle:'short'}) + ' y borró las cuentas anteriores, incluida la tuya. No es un problema de contraseña: crea la cuenta otra vez con este mismo correo.';
-      else if (ephemeralStorage) message += ' Si creaste la cuenta antes del último reinicio del servidor, es posible que se haya perdido: vuelve a crearla.';
+     
     }
     if (lostSince) setAuthMode(true);
     $('#authError').textContent = message;
@@ -826,8 +825,6 @@ const voice = new VoiceController({
   }
 });
 apiRequest('/api/session').then(readApiResponse).then(result => {
-  ephemeralStorage = result.storage === 'ephemeral';
-  $('#authNotice').hidden = !ephemeralStorage;
   if (result.user) return startSession(result.user);
 }).catch(error => {
   $('#authError').textContent = error.message || 'No se pudo conectar con el servidor.';

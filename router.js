@@ -107,22 +107,29 @@ function createOpenRouter(request = fetch, now = Date.now) {
     const body = {
       ...(webSearch && { tools: [{ type: 'openrouter:web_search' }] }),
       temperature: options.voice ? 0.6 : 0.4,
-      ...(options.voice && { max_tokens: 400 }),
       messages: [{ role: 'system', content: systemPrompt(messages, { webSearch, voice:options.voice }) }, ...messages],
       ...(parts.some(p => p.type === 'file') && { plugins: [{ id: 'file-parser', pdf: { engine: 'pdf-text' } }] })
     };
-    let quota = false;
+    let quota = false, transient = null;
     for (const route of routes) {
       signal.throwIfAborted();
       if (accountReset > now() && route.id !== 'openrouter/free') { quota = true; continue; }
       if (vision && !route.vision) continue;
       if (cooldown.get(route.id) > now()) { quota = true; continue; }
-      const response = await providerRequest(request, 'https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST', signal,
-        headers: { Authorization: 'Bearer ' + process.env.OPENROUTER_API_KEY, 'Content-Type': 'application/json', 'X-Title': 'Gemma 2.1-Astra' },
-        body: JSON.stringify({ model: route.id, ...body, stream:Boolean(onDelta) })
-      }, 'OpenRouter',Boolean(onDelta));
-      const result = await readCompletion(response,onDelta,signal);
+      let response, result;
+      try {
+        response = await providerRequest(request, 'https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST', signal,
+          headers: { Authorization: 'Bearer ' + process.env.OPENROUTER_API_KEY, 'Content-Type': 'application/json', 'X-Title': 'Gemma 2.1-Astra' },
+          body: JSON.stringify({ model: route.id, ...body, stream:Boolean(onDelta) })
+        }, 'OpenRouter',Boolean(onDelta));
+        result = await readCompletion(response,onDelta,signal);
+      } catch (error) {
+        // Un fallo de red, un tiempo de espera o una respuesta vacía de un modelo no debe impedir probar el siguiente.
+        if (signal.aborted || error.streamStarted) throw error;
+        transient = error;
+        continue;
+      }
       const code = Number(result?.error?.code) || response.status;
       if (webSearch && code === 400 && /(?:does not support|unsupported|not supported).{0,70}tools?|tools?.{0,70}(?:not supported|unsupported)/i.test(result.error?.message || '')) continue;
       if (code === 429) {
@@ -160,6 +167,7 @@ function createOpenRouter(request = fetch, now = Date.now) {
       return answer;
     }
     if (quota) throw failure(429, 'Ninguna ruta gratuita compatible ha podido responder y hay modelos con límite de uso. Inténtalo más tarde.');
+    if (transient) throw transient;
     throw failure(503, 'Los modelos gratuitos compatibles no están disponibles en este momento.');
   };
 }
@@ -200,7 +208,7 @@ export function createRouter(request = fetch, now = Date.now) {
         response = await providerRequest(request, 'https://integrate.api.nvidia.com/v1/chat/completions', {
           method:'POST', signal,
           headers:{Authorization:'Bearer ' + process.env.NVIDIA_API_KEY, 'Content-Type':'application/json'},
-          body:JSON.stringify({model, temperature:options.voice ? 0.6 : 0.4, ...(options.voice && {max_tokens:400}), stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
+          body:JSON.stringify({model, temperature:options.voice ? 0.6 : 0.4, stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
             role:message.role, content:typeof message.content === 'string' ? message.content : message.content.map(part => part.text).join('\n\n')
           }))]})
         }, 'NVIDIA',Boolean(onDelta));
@@ -212,9 +220,10 @@ export function createRouter(request = fetch, now = Date.now) {
       let result;
       try { result = await readCompletion(response,onDelta,signal); }
       catch (error) {
+        // Respuesta vacía o cortada de un modelo: se prueba con el siguiente.
         if (signal.aborted || error.streamStarted) throw error;
         networkError = true;
-        break;
+        continue;
       }
       const code = Number(result.error?.code) || response.status;
       if (code === 429) { cooldown.set(model,cooldownEnd(response.headers.get('retry-after'),now())); quota = true; continue; }
@@ -233,7 +242,7 @@ export function createRouter(request = fetch, now = Date.now) {
           const response = await providerRequest(request, 'https://api.groq.com/openai/v1/chat/completions', {
             method:'POST', signal,
             headers:{Authorization:'Bearer ' + process.env.GROQ_API_KEY, 'Content-Type':'application/json'},
-            body:JSON.stringify({model, temperature:options.voice ? 0.6 : 0.4, ...(options.voice && {max_tokens:400}), stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
+            body:JSON.stringify({model, temperature:options.voice ? 0.6 : 0.4, stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
               role:message.role, content:typeof message.content === 'string' ? message.content : message.content.map(part => part.text).join('\n\n')
             }))]})
           }, 'Groq',Boolean(onDelta));
@@ -254,7 +263,7 @@ export function createRouter(request = fetch, now = Date.now) {
       }
     }
     if (credentialError) throw failure(503,'Un proveedor ha rechazado la clave o la cuenta no dispone de acceso. Revisa la configuración.');
-    if (networkError) throw failure(503,'No se ha podido conectar con uno o varios proveedores. Comprueba la conexión e inténtalo de nuevo.');
+    if (networkError) throw failure(503,'Los modelos no han podido responder ahora mismo. Inténtalo de nuevo en unos segundos.');
     if (quota) throw failure(429,'Los modelos disponibles han alcanzado su límite de uso. Inténtalo más tarde.');
     throw openrouterError || failure(503,'No hay modelos disponibles en NVIDIA.');
   };

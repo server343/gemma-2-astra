@@ -1308,9 +1308,7 @@ html[data-theme=dark] * { scrollbar-color: #4c405a transparent; }
 .auth-poster { border-radius: 24px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
-#authNotice { margin: 0 0 14px; padding: 10px 13px; border: 1px solid #ecd9a6; border-radius: 12px; background: #fff8e4; color: #6d5413; font-size: 13px; line-height: 1.5; }
-html[data-theme=dark] #authNotice { background: #3a3220; border-color: #675a2e; color: #f1dfa2; }
-
+html[data-theme=dark] 
 /* Sección de investigación ampliada */
 .about-network .nl { stroke: #806294; stroke-width: 1; transition: stroke .35s, stroke-width .35s; }
 .about-network .nl.is-lit { stroke: #c9a0ff; stroke-width: 2.4; }

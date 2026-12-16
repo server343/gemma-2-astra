@@ -60,7 +60,7 @@ test('voice mode makes the model answer briefly and in spoken style, and keeps t
   const router = createRouter(request);
   await router([{role:'user', content:'Hola'}], new AbortController().signal, false, undefined, {voice:true});
   await router([{role:'user', content:'Hola'}], new AbortController().signal, false);
-  assert.equal(bodies[0].max_tokens, 400);
+  assert.ok(!('max_tokens' in bodies[0]), 'un límite de tokens vacía las respuestas de los modelos que razonan');
   assert.ok(bodies[0].temperature > bodies[1].temperature);
   assert.match(bodies[0].messages[0].content, /MODO VOZ/);
   assert.ok(!('max_tokens' in bodies[1]));
@@ -182,4 +182,55 @@ test('the speech endpoint requires a session, is limited per plan and returns au
   let limited = 0;
   for (let i = 0; i < 45; i++) if ((await call('speak', 'POST', {text:'otra frase'}, cookie)).status === 429) limited++;
   assert.ok(limited >= 5, 'el plan gratuito limita las frases por minuto');
+});
+
+test('a route that fails or answers empty does not stop the next model from answering', async () => {
+  process.env.OPENROUTER_API_KEY = 'test';
+  const calls = [];
+  const request = async (url, options) => {
+    const {model} = JSON.parse(options.body);
+    calls.push(model);
+    if (calls.length === 1) throw Object.assign(new TypeError('fetch failed'), {cause:{code:'UND_ERR_CONNECT_TIMEOUT'}});
+    if (calls.length === 2) return new Response(JSON.stringify({choices:[{message:{content:''}}]}), {status:200, headers:{'content-type':'application/json'}});
+    return new Response(JSON.stringify({model, choices:[{message:{content:'Respuesta correcta.'}}]}), {status:200, headers:{'content-type':'application/json'}});
+  };
+  const answer = await createRouter(request)([{role:'user', content:'Hola'}], new AbortController().signal, false, undefined, {voice:true});
+  assert.equal(answer.text, 'Respuesta correcta.');
+  assert.equal(calls.length, 3);
+  delete process.env.OPENROUTER_API_KEY;
+});
+
+test('Azure and Google voices give the same natural voice on every device', async () => {
+  const calls = [];
+  const signal = new AbortController().signal;
+  const azure = {AZURE_SPEECH_KEY:'az-key', AZURE_SPEECH_REGION:'westeurope', AZURE_SPEECH_VOICE:'es-ES-AlvaroNeural'};
+  assert.deepEqual([voiceConfig(azure).provider, voiceConfig(azure).voices[0].id], ['azure', 'es-ES-AlvaroNeural']);
+  await synthesizeSpeech({text:'Tom & Jerry <hablan>', speed:1.1}, signal, async (url, options) => { calls.push({url, options}); return new Response(mp3(), {status:200, headers:{'content-type':'audio/mpeg'}}); }, azure);
+  assert.equal(calls[0].url, 'https://westeurope.tts.speech.microsoft.com/cognitiveservices/v1');
+  assert.equal(calls[0].options.headers['Ocp-Apim-Subscription-Key'], 'az-key');
+  assert.match(calls[0].options.body, /<voice name='es-ES-AlvaroNeural'><prosody rate='\+10%'>Tom &amp; Jerry &lt;hablan&gt;<\/prosody>/);
+  assert.match(calls[0].options.body, /xml:lang='es-ES'/);
+
+  const google = {GOOGLE_TTS_API_KEY:'g-key'};
+  const reply = async (url, options) => { calls.push({url, body:JSON.parse(options.body)}); return new Response(JSON.stringify({audioContent:Buffer.from(mp3()).toString('base64')}), {status:200}); };
+  const result = await synthesizeSpeech({text:'Hola', voice:'es-ES-Neural2-F', speed:0.9}, signal, reply, google);
+  assert.equal(result.audio.length, 400);
+  assert.match(calls[1].url, /texttospeech\.googleapis\.com\/v1\/text:synthesize\?key=g-key/);
+  assert.deepEqual([calls[1].body.voice, calls[1].body.audioConfig.speakingRate], [{languageCode:'es-ES', name:'es-ES-Neural2-F'}, 0.9]);
+  await assert.rejects(() => synthesizeSpeech({text:'Hola'}, signal, async () => new Response('{}', {status:200}), google), {status:502});
+  await assert.rejects(() => synthesizeSpeech({text:'Hola'}, signal, async () => new Response('', {status:403}), google), {status:503});
+});
+
+test('the speech-to-text request is tuned for Spanish and silence hallucinations are dropped', async () => {
+  const {transcribeAudio} = await import('./speech.js');
+  process.env.GROQ_API_KEY = 'g';
+  let form;
+  const audio = Buffer.alloc(500, 1).toString('base64');
+  const answer = text => async (url, options) => { form = options.body; return new Response(JSON.stringify({text}), {status:200}); };
+  const real = await transcribeAudio({mime:'audio/webm', audio}, new AbortController().signal, answer('Hola Astra, ¿qué tal?'));
+  assert.equal(form.get('language'), 'es');
+  assert.equal(form.get('temperature'), '0');
+  assert.equal(real.text, 'Hola Astra, ¿qué tal?');
+  for (const ghost of ['Gracias por ver el vídeo.', 'Subtítulos realizados por la comunidad de Amara.org', '...']) assert.equal((await transcribeAudio({mime:'audio/webm', audio}, new AbortController().signal, answer(ghost))).text, '');
+  delete process.env.GROQ_API_KEY;
 });

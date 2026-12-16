@@ -9,7 +9,7 @@ export class TurnSTT {
       if (!globalThis.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error('El micrófono necesita HTTPS o localhost.');
       if (!globalThis.MediaRecorder || !(globalThis.AudioContext || globalThis.webkitAudioContext)) throw new Error('Este navegador no permite grabar audio. Prueba Chrome, Edge o Safari actualizado.');
       this.onState('permission');
-      const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+      const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1,sampleRate:{ideal:48000}}});
       if (generation !== this.generation) { stream.getTracks().forEach(track=>track.stop()); return; }
       this.stream = stream;
       await stream.getAudioTracks()[0]?.applyConstraints({echoCancellation:true,noiseSuppression:true,autoGainControl:true}).catch(()=>{});
@@ -21,8 +21,18 @@ export class TurnSTT {
       this.analyser = this.context.createAnalyser();
       this.analyser.fftSize = 1024;
       this.source.connect(this.analyser);
+      // Para la grabación se limpia la señal (filtro de graves y compresión suave) y se mantiene la original para detectar la voz.
+      let recordStream = stream;
+      try {
+        const highpass = this.context.createBiquadFilter(); highpass.type = 'highpass'; highpass.frequency.value = 90;
+        const compressor = this.context.createDynamicsCompressor();
+        Object.assign(compressor.threshold, {value:-28}); Object.assign(compressor.knee, {value:24}); Object.assign(compressor.ratio, {value:3}); Object.assign(compressor.attack, {value:0.005}); Object.assign(compressor.release, {value:0.2});
+        const destination = this.context.createMediaStreamDestination();
+        this.source.connect(highpass); highpass.connect(compressor); compressor.connect(destination);
+        recordStream = destination.stream;
+      } catch { recordStream = stream; }
       const mimeType = ['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
-      this.recorder = new MediaRecorder(stream,mimeType?{mimeType,audioBitsPerSecond:32000}:{audioBitsPerSecond:32000});
+      this.recorder = new MediaRecorder(recordStream,mimeType?{mimeType,audioBitsPerSecond:64000}:{audioBitsPerSecond:64000});
       this.chunks = []; this.size = 0; this.heard = false;
       this.recorder.ondataavailable = ({data})=>{ if (generation !== this.generation) return; this.chunks.push(data); this.size += data.size; if (this.size > 2_900_000) this.finish(); };
       this.recorder.onerror = ()=>this.fail(new Error('Se interrumpió la grabación.'));

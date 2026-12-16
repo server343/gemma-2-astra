@@ -1,7 +1,7 @@
 import { accountApi, requireUser, checkChatLimit } from './accounts.js';
 import { createRouter } from './router.js';
 import { chatStream } from './completion-stream.js';
-import { transcribeAudio } from './speech.js';
+import { transcribeAudio, synthesizeSpeech, voiceConfig } from './speech.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import http from 'node:http';
@@ -94,10 +94,10 @@ async function chat(req, res, user) {
     if (payload.stream === true) {
       res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});
       res.flushHeaders();
-      await pipeline(Readable.fromWeb(chatStream(complete,messages,controller.signal,120_000)),res);
+      await pipeline(Readable.fromWeb(chatStream(complete,messages,controller.signal,120_000,{voice:payload.voice === true})),res);
       return;
     }
-    json(res, 200, await complete(messages, controller.signal, true));
+    json(res, 200, await complete(messages, controller.signal, true, undefined, {voice:payload.voice === true}));
   } catch (error) {
     if (error.status) throw error;
     throw problem(503, controller.signal.aborted ? 'Se ha agotado el tiempo de espera.' : 'No se ha podido conectar con OpenRouter.');
@@ -114,6 +114,21 @@ const server = http.createServer(async (req, res) => {
       catch (error) { if (!res.headersSent) return json(res, 503, {error:'El servicio no está disponible en este momento. Inténtalo de nuevo.'}); throw error; }
     }
     if (url.pathname === '/api/chat' && req.method === 'POST') { return await chat(req, res, requireUser(req)); }
+    if (url.pathname === '/api/voice' && req.method === 'GET') { const {neural, provider, voices} = voiceConfig(); return json(res, 200, {neural, provider, voices}); }
+    if (url.pathname === '/api/speak' && req.method === 'POST') {
+      if (!allowedOrigin(req)) throw problem(403,'Origen no permitido.');
+      const user = requireUser(req);
+      checkChatLimit('speak:' + user.id, limitsFor(user.plan).speakPerMinute);
+      if (!req.headers['content-type']?.startsWith('application/json')) throw problem(415,'Se requiere JSON.');
+      const chunks = []; let size = 0;
+      for await (const chunk of req) { size += chunk.length; if (size > 8192) throw problem(413,'Texto demasiado largo.'); chunks.push(chunk); }
+      let data; try { data = JSON.parse(Buffer.concat(chunks).toString()); } catch { throw problem(400,'Datos no válidos.'); }
+      const controller = new AbortController();
+      res.on('close',()=>controller.abort());
+      const {audio, type} = await synthesizeSpeech(data, controller.signal);
+      res.writeHead(200, {'Content-Type':type, 'Cache-Control':'no-store', 'Content-Length':audio.length});
+      return res.end(audio);
+    }
     if (url.pathname === '/api/transcribe' && req.method === 'POST') {
       if (!allowedOrigin(req)) throw problem(403,'Origen no permitido.');
       { const user = requireUser(req); checkChatLimit(user.id, limitsFor(user.plan).chatPerMinute); }

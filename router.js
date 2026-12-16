@@ -38,6 +38,8 @@ const documentGuide = [
   'Usa astra-file completo solo si cambia más de la mitad o el formato. Lo que va entre corchetes en el historial ([Archivo…], [Adjunto…]) son resúmenes: no los imites.',
   '4. Si recibes «Revisión automática» o «Revisión solicitada», corrige solo lo indicado o lo que mejore de verdad, con astra-edit; si no hay nada que cambiar, responde «Sin cambios».'
 ].join('\n');
+// Modo conversación por voz: respuestas breves y habladas (también reduce el consumo de tokens).
+const voiceGuide = 'MODO VOZ: hablas con una persona y tus palabras se leen en voz alta. Responde como lo haría una persona atenta en una conversación: frases cortas y naturales, tono cálido y directo, en 2 o 4 frases salvo que pidan más detalle. Sin listas, tablas, títulos, Markdown, emojis, enlaces ni código; si hay varias opciones, nombra dos o tres con naturalidad. Escribe las cifras, siglas y símbolos como se pronuncian (por ejemplo «veinte euros con noventa y nueve céntimos»). Puedes usar con moderación expresiones como «vale», «mira» o «claro», y cerrar a veces con una pregunta breve para seguir la conversación. Si te piden parar o cambiar de tema, hazlo sin más. No menciones que lees un texto.';
 const documentWords = /(?<![\p{L}])(pdf|docx?|word|pptx?|powerpoint|presentaci[oó]n|presentaciones|diapositivas?|slides?|informe|documento|archivo|plantilla|carta|curr[ií]culum|cv|contrato|acta|factura|propuesta|presupuesto|memoria|ensayo|descarga|descargar|exporta|revisi[oó]n)(?![\p{L}])/iu;
 
 function messageText(message) {
@@ -49,8 +51,9 @@ export function needsDocumentGuide(messages) {
   const last = typeof user?.content === 'string' ? user.content : user?.content?.find(part => part.type === 'text')?.text || '';
   return documentWords.test(last.slice(0, 1500)) || messages.some(message => message.role === 'assistant' && /astra-(file|edit)|\[Archivo «/.test(messageText(message)));
 }
-export function systemPrompt(messages, {webSearch = false, search = true, attachments = true} = {}) {
+export function systemPrompt(messages, {webSearch = false, search = true, attachments = true, voice = false} = {}) {
   const parts = [astraIdentity, coreGuide];
+  if (voice) parts.push(voiceGuide);
   if (attachments && messages.some(message => Array.isArray(message.content))) parts.push(attachmentGuide);
   if (needsDocumentGuide(messages)) parts.push(documentGuide);
   if (search) parts.push(webSearch
@@ -98,13 +101,14 @@ function cooldownEnd(header, now) {
 function createOpenRouter(request = fetch, now = Date.now) {
   const cooldown = new Map();
   let accountReset = 0;
-  return async function complete(messages, signal, webSearch = false, onDelta) {
+  return async function complete(messages, signal, webSearch = false, onDelta, options = {}) {
     const parts = messages.flatMap(m => Array.isArray(m.content) ? m.content : []);
     const vision = parts.some(p => p.type === 'image_url');
     const body = {
       ...(webSearch && { tools: [{ type: 'openrouter:web_search' }] }),
-      temperature: 0.4,
-      messages: [{ role: 'system', content: systemPrompt(messages, { webSearch }) }, ...messages],
+      temperature: options.voice ? 0.6 : 0.4,
+      ...(options.voice && { max_tokens: 400 }),
+      messages: [{ role: 'system', content: systemPrompt(messages, { webSearch, voice:options.voice }) }, ...messages],
       ...(parts.some(p => p.type === 'file') && { plugins: [{ id: 'file-parser', pdf: { engine: 'pdf-text' } }] })
     };
     let quota = false;
@@ -171,10 +175,10 @@ const nvidiaTextModels = [
 export function createRouter(request = fetch, now = Date.now) {
   const openrouter = createOpenRouter(request, now);
   const cooldown = new Map();
-  return async (messages, signal, webSearch = false, onDelta) => {
+  return async (messages, signal, webSearch = false, onDelta, options = {}) => {
     let openrouterError;
     if (process.env.OPENROUTER_API_KEY) {
-      try { return await openrouter(messages, signal, webSearch, onDelta); }
+      try { return await openrouter(messages, signal, webSearch, onDelta, options); }
       catch (error) {
         if (signal.aborted || error.streamStarted) throw error;
         openrouterError = error;
@@ -184,7 +188,7 @@ export function createRouter(request = fetch, now = Date.now) {
     if ((!process.env.NVIDIA_API_KEY && !process.env.GROQ_API_KEY) || parts.some(part => part.type === 'image_url' || part.type === 'file')) {
       throw openrouterError || failure(503, 'No hay un proveedor configurado compatible con estos archivos.');
     }
-    const system = systemPrompt(messages, { search:false, attachments:false }) + ' Sin acceso a búsqueda web: si hace falta información actual, explica que no puedes verificarla.';
+    const system = systemPrompt(messages, { search:false, attachments:false, voice:options.voice }) + ' Sin acceso a búsqueda web: si hace falta información actual, explica que no puedes verificarla.';
     let quota = false;
     let networkError = false;
     let credentialError = false;
@@ -196,7 +200,7 @@ export function createRouter(request = fetch, now = Date.now) {
         response = await providerRequest(request, 'https://integrate.api.nvidia.com/v1/chat/completions', {
           method:'POST', signal,
           headers:{Authorization:'Bearer ' + process.env.NVIDIA_API_KEY, 'Content-Type':'application/json'},
-          body:JSON.stringify({model, temperature:0.4, stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
+          body:JSON.stringify({model, temperature:options.voice ? 0.6 : 0.4, ...(options.voice && {max_tokens:400}), stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
             role:message.role, content:typeof message.content === 'string' ? message.content : message.content.map(part => part.text).join('\n\n')
           }))]})
         }, 'NVIDIA',Boolean(onDelta));
@@ -229,7 +233,7 @@ export function createRouter(request = fetch, now = Date.now) {
           const response = await providerRequest(request, 'https://api.groq.com/openai/v1/chat/completions', {
             method:'POST', signal,
             headers:{Authorization:'Bearer ' + process.env.GROQ_API_KEY, 'Content-Type':'application/json'},
-            body:JSON.stringify({model, temperature:0.4, stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
+            body:JSON.stringify({model, temperature:options.voice ? 0.6 : 0.4, ...(options.voice && {max_tokens:400}), stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
               role:message.role, content:typeof message.content === 'string' ? message.content : message.content.map(part => part.text).join('\n\n')
             }))]})
           }, 'Groq',Boolean(onDelta));

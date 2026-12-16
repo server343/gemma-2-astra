@@ -697,11 +697,11 @@ async function filePart(file) {
 }
 // Pide la respuesta al modelo con el historial compactado (solo la versión vigente de cada documento,
 // adjuntos antiguos resumidos) y la añade a la conversación.
-async function answerTurn(chat, controller, voiceToken = null) {
+async function answerTurn(chat, controller, voiceToken = null, voiceMode = false) {
   const id = chat.id;
   const response = await apiRequest('/api/chat', {
     method:'POST', signal:controller.signal, headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({stream:true, messages:compactForModel(chat.messages)})
+    body:JSON.stringify({stream:true, ...(voiceMode && {voice:true}), messages:compactForModel(chat.messages)})
   });
   let frame = null;
   const result = await receiveChat(response,delta=>{
@@ -794,7 +794,7 @@ async function submitMessage(event, voiceTurn = false) {
     if (activeId === id) render();
     await saveChat(chat);
     controller.signal.throwIfAborted();
-    await answerTurn(chat, controller, voiceToken);
+    await answerTurn(chat, controller, voiceToken, voiceTurn);
     await autoReview(chat, controller);
     if(activeId===id)voice.finish(voiceToken);
   } catch (error) {

@@ -9,7 +9,7 @@ export class TurnSTT {
       if (!globalThis.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error('El micrófono necesita HTTPS o localhost.');
       if (!globalThis.MediaRecorder || !(globalThis.AudioContext || globalThis.webkitAudioContext)) throw new Error('Este navegador no permite grabar audio. Prueba Chrome, Edge o Safari actualizado.');
       this.onState('permission');
-      const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+      const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
       if (generation !== this.generation) { stream.getTracks().forEach(track=>track.stop()); return; }
       this.stream = stream;
       await stream.getAudioTracks()[0]?.applyConstraints({echoCancellation:true,noiseSuppression:true,autoGainControl:true}).catch(()=>{});
@@ -30,13 +30,19 @@ export class TurnSTT {
       this.recorder.start(250);
       this.onState('listening');
       const samples = new Float32Array(this.analyser.fftSize);
-      const started = performance.now(); let lastVoice = started, voiced = 0;
+      const started = performance.now(); let lastVoice = started, voiced = 0, quietest = 1, threshold = 0.018;
+      this.level = 0;
       this.timer = setInterval(()=>{
         this.analyser.getFloatTimeDomainData(samples);
         const rms = Math.sqrt(samples.reduce((sum,n)=>sum+n*n,0)/samples.length);
         const now = performance.now();
-        if (rms > 0.018) { lastVoice = now; voiced += 50; if (voiced >= 150) this.heard = true; }
-        if ((this.heard && now-lastVoice > 1100) || now-started > 30_000) this.finish();
+        this.level = Math.min(1, rms * 5);
+        // El ruido de fondo se mide en el primer medio segundo (el valor más bajo) y fija el umbral de voz.
+        if (now-started < 500) { quietest = Math.min(quietest, rms); threshold = Math.min(0.05, Math.max(0.018, quietest * 3.2)); }
+        if (rms > threshold) { lastVoice = now; voiced += 50; if (voiced >= 150) this.heard = true; }
+        // Turnos cortos esperan un poco más (la gente duda al empezar); los largos se cierran antes.
+        const silence = voiced < 1200 ? 1150 : 900;
+        if ((this.heard && now-lastVoice > silence) || now-started > 30_000) this.finish();
         else if (!this.heard && now-started > 9000) this.fail(new Error('No he detectado voz. Acerca el micrófono y vuelve a intentarlo.'));
       },50);
     } catch (error) {
@@ -51,6 +57,7 @@ export class TurnSTT {
     void this.context?.close().catch(()=>{});
     this.stream?.getTracks().forEach(track=>track.stop());
     this.source = this.context = this.stream = null;
+    this.level = 0;
   }
   finish() {
     if (this.recorder?.state !== 'recording') return;

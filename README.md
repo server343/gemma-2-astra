@@ -44,6 +44,16 @@ El pipeline es modular: micrófono → transcripción de un turno → el mismo `
 
 Las pruebas automatizadas cubren SSE fragmentado y UTF-8, fallos parciales sin duplicar proveedores, cancelación, la cola de voz, liberación del micrófono al cancelar permisos y autenticación/CSRF de los endpoints. La prueba física del micrófono y la calidad de las voces requieren el navegador y el dispositivo del usuario.
 
+## Modo voz natural (Gemma 2.1)
+
+El modo voz está pensado para sonar como una conversación con una persona:
+
+- **Voz natural.** Si el servidor tiene configurado un proveedor de voz neuronal (`ELEVENLABS_API_KEY` y `ELEVENLABS_VOICES`, o `TTS_API_KEY` con cualquier API compatible con OpenAI `/audio/speech`), cada frase se sintetiza en `/api/speak` y se reproduce con Web Audio. La siguiente frase se descarga mientras suena la anterior, así que no hay pausas entre frases, y la primera sale en cuanto hay una cláusula completa. Las claves nunca llegan al navegador y `/api/speak` exige sesión y está limitado por plan (40 frases por minuto en Gratis, 120 en PRO). Si el proveedor falla o no está configurado, el resto de la respuesta se lee automáticamente con la mejor voz del navegador (se prefieren las voces «naturales» o «en línea»), con pequeñas variaciones de ritmo y entonación por frase.
+- **Respuestas habladas.** Cuando la petición viene del modo voz, el cliente envía `voice:true` (campo opcional de `/api/chat`) y el modelo recibe una guía de conversación: frases cortas y cálidas, sin listas, tablas ni Markdown, cifras escritas como se pronuncian, 2-4 frases y, a veces, una pregunta para seguir. Además se limita la longitud de la respuesta, lo que reduce la latencia y el consumo de tokens.
+- **Texto preparado para la voz.** Antes de hablar se convierten porcentajes, importes, unidades, siglas y abreviaturas («15,5 %» → «15,5 por ciento», «EE. UU.» → «Estados Unidos»), y se eliminan emojis, enlaces y marcas de formato.
+- **Turnos naturales.** El micrófono usa cancelación de eco y ruido, mide el ruido de fondo para fijar el umbral de voz y cierra el turno tras unos 0,9 s de silencio (algo más si has hablado poco). Opcionalmente, en «Ajustes de voz» se puede activar **interrumpir hablando**: mientras Astra habla se vigila el micrófono y, si detecta voz sostenida, se detiene y empieza a escuchar (mejor con auriculares).
+- **Presencia.** Un indicador animado sigue el volumen del micrófono o de la voz de Astra y cambia de color según el estado. En «Ajustes de voz» se elige la voz y la velocidad; se recuerdan si aceptas las cookies de preferencias (`astra-voice`).
+
 ## Conversaciones y archivos
 
 Regístrate o inicia sesión para guardar tus conversaciones en la base de datos local `astra.sqlite`. Cada cuenta tiene su propio historial. En el primer acceso puedes importar las conversaciones anteriores guardadas en el navegador. Desde la barra lateral puedes renombrar o eliminar conversaciones. La cuenta y los datos están vinculados a este equipo y a esta instalación.

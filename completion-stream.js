@@ -51,7 +51,7 @@ export async function readCompletion(response, onDelta, signal) {
   } finally { await reader.cancel().catch(()=>{}); reader.releaseLock(); }
 }
 
-export function chatStream(complete, messages, signal, timeout = 50_000) {
+export function chatStream(complete, messages, signal, timeout = 50_000, options = {}) {
   const controller = new AbortController();
   const combined = AbortSignal.any([signal,controller.signal,AbortSignal.timeout(timeout)]);
   const encoder = new TextEncoder();
@@ -63,7 +63,7 @@ export function chatStream(complete, messages, signal, timeout = 50_000) {
       combined.addEventListener('abort',()=>{ send({type:'error',error:'Respuesta detenida o tiempo de espera agotado.'}); finish(); },{once:true});
       const onDelta = delta=>send({type:'delta',text:delta});
       onDelta.status = state=>send({type:'status',state});
-      Promise.resolve().then(()=>complete(messages,combined,true,onDelta))
+      Promise.resolve().then(()=>complete(messages,combined,true,onDelta,options))
         .then(result=>{ send({type:'done',...result}); })
         .catch(error=>{ send({type:'error',error:error.status ? error.message : 'La respuesta se interrumpió. Vuelve a intentarlo.'}); })
         .finally(finish);

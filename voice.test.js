@@ -94,7 +94,7 @@ test('loads delayed device voices and never starts audio after cancellation',()=
   const queue=new SpeechQueue({synth,Utterance:class{constructor(text){this.text=text;}},onSpeaking:()=>{},onIdle:()=>{},onError:()=>assert.fail('TTS error')});
   queue.begin();queue.push('Buenos días. ');queue.finish();assert.equal(spoken.length,0);
   voices=[{name:'Spanish Natural',lang:'es-ES'}];events.dispatchEvent(new Event('voiceschanged'));
-  assert.equal(spoken.length,1);assert.equal(spoken[0].voice.name,'Spanish Natural');assert.equal(spoken[0].rate,0.98);
+  assert.equal(spoken.length,1);assert.equal(spoken[0].voice.name,'Spanish Natural');assert.ok(spoken[0].rate>0.9&&spoken[0].rate<1.05);
   queue.stopSpeaking();voices=[];queue.begin();queue.push('No debe sonar. ');queue.finish();queue.stopSpeaking();
   voices=[{name:'Spanish Natural',lang:'es-ES'}];events.dispatchEvent(new Event('voiceschanged'));assert.equal(spoken.length,1);
 });

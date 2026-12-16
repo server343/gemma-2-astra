@@ -12,6 +12,25 @@ let chats = [];
 let user = null;
 let registering = false;
 let ephemeralStorage = false;
+const knownKey = 'astra-known-accounts';
+const readKnown = () => { try { const value = JSON.parse(localStorage.getItem(knownKey) || '{}'); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
+function rememberAccount(email, force = false) {
+  const key = String(email).trim().toLowerCase();
+  const known = readKnown();
+  if (!force && known[key]) return;
+  known[key] = Date.now();
+  try { localStorage.setItem(knownKey, JSON.stringify(known)); } catch {}
+}
+// Si el navegador recuerda haber creado esta cuenta antes de que el servidor creara su base de datos actual,
+// la cuenta se perdió en un reinicio del servidor (no es un error de contraseña).
+async function lostAccountSince(email) {
+  const created = readKnown()[String(email).trim().toLowerCase()];
+  if (!created) return null;
+  try {
+    const {dbCreated} = await readApiResponse(await apiRequest('/api/session'));
+    return dbCreated && created < dbCreated ? dbCreated : null;
+  } catch { return null; }
+}
 let saveQueue = Promise.resolve();
 let sessionVersion = 0;
 let activeId = null;
@@ -150,12 +169,19 @@ $('#authForm').onsubmit = async event => {
   const slow = setTimeout(() => { $('#authSubmit').textContent = 'Conectando… el servidor puede tardar en despertar'; }, 6000);
   try {
     const result = await authRequest(registering ? '/api/register' : '/api/login', {email:$('#authEmail').value, password:$('#authPassword').value});
+    rememberAccount(result.user.email, registering);
     await startSession(result.user);
     $('#authPassword').value = '';
     $('#authError').hidden = true;
   } catch (error) {
     let message = error instanceof TypeError ? 'No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.' : error.message;
-    if (ephemeralStorage && !registering && /incorrectos/.test(message)) message += ' Si creaste la cuenta antes del último reinicio del servidor, es posible que se haya perdido: vuelve a crearla.';
+    let lostSince = null;
+    if (!registering && /incorrectos/.test(message)) {
+      lostSince = await lostAccountSince($('#authEmail').value);
+      if (lostSince) message = 'El servidor se reinició el ' + new Date(lostSince).toLocaleString('es-ES', {dateStyle:'long', timeStyle:'short'}) + ' y borró las cuentas anteriores, incluida la tuya. No es un problema de contraseña: crea la cuenta otra vez con este mismo correo.';
+      else if (ephemeralStorage) message += ' Si creaste la cuenta antes del último reinicio del servidor, es posible que se haya perdido: vuelve a crearla.';
+    }
+    if (lostSince) setAuthMode(true);
     $('#authError').textContent = message;
     $('#authError').hidden = false;
   } finally {

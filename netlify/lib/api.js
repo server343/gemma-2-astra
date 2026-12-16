@@ -93,7 +93,7 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
         await limit(store,'auth-ip:' + address,20,now());
         const data = await readBody(request,4096);
         const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
-        const password = typeof data.password === 'string' ? data.password : '';
+        const password = typeof data.password === 'string' ? data.password.normalize('NFC') : '';
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || password.length < 10 || password.length > 256) throw error(400,'Introduce un correo válido y una contraseña de 10 a 256 caracteres.');
         await limit(store,'auth-email:' + email,10,now());
         const key = 'users/' + hash(email);

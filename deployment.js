@@ -15,6 +15,9 @@ export function securityHeaders(res) {
 // Detrás de un proxy (Render, Fly...) todas las peticiones llegan desde la misma dirección:
 // se usa la cabecera X-Forwarded-For, saltando TRUST_PROXY_HOPS entradas desde la derecha.
 export function clientAddress(req) {
+  // Render y otros proveedores delante de Cloudflare indican la dirección real del visitante en estas cabeceras.
+  const direct = String(req.headers['cf-connecting-ip'] || req.headers['true-client-ip'] || '').trim();
+  if (direct) return direct;
   const hops = Math.max(1, Number(process.env.TRUST_PROXY_HOPS || 1));
   const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').map(part => part.trim()).filter(Boolean);
   return forwarded.length ? forwarded[Math.max(0, forwarded.length - hops)] : req.socket?.remoteAddress || 'local';

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { allowedOrigin, clientAddress, securityHeaders } from './deployment.js';
 import { createApi } from './netlify/lib/api.js';
 import { kvFromEnvironment } from './kv-store.js';
-import { storageStatus } from './accounts.js';
+import { storageStatus, databaseCreatedAt, startedAt } from './accounts.js';
 
 const publicRoot = fileURLToPath(new URL('./public/', import.meta.url));
 const complete = createRouter();
@@ -104,7 +104,7 @@ const server = http.createServer(async (req, res) => {
   try {
     securityHeaders(res);
     const url = new URL(req.url, 'http://localhost');
-    if (url.pathname === '/health' && req.method === 'GET') return json(res, 200, {ok:true, storage:remoteStore ? 'remote' : storageStatus.persistent ? 'disk' : 'ephemeral'});
+    if (url.pathname === '/health' && req.method === 'GET') return json(res, 200, {ok:true, storage:remoteStore ? 'remote' : storageStatus.persistent ? 'disk' : 'ephemeral', ...(remoteStore ? {} : {databaseCreatedAt:new Date(databaseCreatedAt).toISOString()}), startedAt:new Date(startedAt).toISOString()});
     if (remoteApi && url.pathname.startsWith('/api/')) {
       try { return await serveRemote(req, res); }
       catch (error) { if (!res.headersSent) return json(res, 503, {error:'El servicio no está disponible en este momento. Inténtalo de nuevo.'}); throw error; }

@@ -83,7 +83,9 @@ En el plan gratuito de Render el disco es efímero: cada reinicio, redespliegue 
 Hay dos soluciones:
 
 1. **Almacén Redis remoto (gratuito).** Crea una base en [Upstash](https://upstash.com) y define en las variables de entorno del servicio `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN` (también valen `KV_REST_API_URL` y `KV_REST_API_TOKEN`). Con ellas, el servidor guarda cuentas, sesiones y conversaciones en ese almacén con el mismo código que el despliegue de Netlify, y `/health` devuelve `"storage":"remote"`. Las cuentas y los chats sobreviven a cualquier reinicio. Según el plan de Upstash, existen límites de comandos diarios y de tamaño por petición; una conversación con imágenes grandes puede superar este último.
-2. **Disco persistente de Render** (requiere un plan de pago): añade un disco montado en `/data`. El servidor lo reconoce y `/health` devuelve `"storage":"disk"`.
+2. **Disco persistente de Render** (requiere un plan de pago): añade un disco montado en `/data` y define `ASTRA_PERSISTENT_DISK=1` para confirmarlo (el servidor no puede distinguir un disco de pago del volumen temporal de `VOLUME /data`). Entonces `/health` devuelve `"storage":"disk"`.
+
+`/health` también indica `databaseCreatedAt` y `startedAt`: si `databaseCreatedAt` coincide con el último arranque, la base de datos se ha vuelto a crear desde cero. En ese caso el navegador que había creado la cuenta antes de esa fecha lo explica al intentar entrar («el servidor se reinició y borró las cuentas») y ofrece crearla de nuevo con el mismo correo.
 
 Detrás del proxy de Render todas las peticiones llegan desde la misma dirección, así que el límite de intentos de acceso usa la cabecera `X-Forwarded-For` (`TRUST_PROXY_HOPS`, por defecto 1). Antes, 20 intentos por minuto se repartían entre todos los usuarios.
 

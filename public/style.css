@@ -1574,3 +1574,41 @@ html[data-theme=dark] #authNotice { background: #3a3220; border-color: #675a2e; 
 .research-terms dd { margin: 2px 0 0; }
 .about-research .about-research-note { margin-top: 16px; }
 @media (max-width: 760px) { .research-grid { grid-template-columns: 1fr; } }
+
+/* Tarjetas de documento con revisión */
+.file-downloads { flex-direction: column; align-items: stretch; gap: 12px; }
+.doc-card { max-width: 560px; padding: 14px 16px; border: 1px solid #e0daee; border-radius: 16px; background: #fff; box-shadow: 0 1px 3px #2d1a5010; }
+.doc-card.failed { border-color: #f0c9ce; background: #fff8f8; }
+.doc-head { display: flex; align-items: center; gap: 12px; }
+.doc-head svg { width: 38px; height: 38px; padding: 9px; flex: none; border-radius: 11px; background: #f1ecfc; color: #6a3fd6; }
+.doc-head span { display: flex; flex-direction: column; min-width: 0; }
+.doc-head b { overflow-wrap: anywhere; font-weight: 650; }
+.doc-head small { opacity: .7; }
+.doc-summary { margin: 10px 0 0; font-size: 12.5px; opacity: .75; }
+.doc-ok { margin: 8px 0 0; font-size: 12.5px; color: #13795b; }
+.doc-issues { margin: 8px 0 0; padding: 0; list-style: none; font-size: 12.5px; line-height: 1.5; }
+.doc-issues li { position: relative; padding-left: 20px; margin-top: 4px; }
+.doc-issues li::before { position: absolute; left: 0; content: "⚠"; }
+.doc-issues li.error { color: #a3263a; }
+.doc-issues li.warn { color: #8a6410; }
+.doc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.doc-actions .file-download { margin: 0; padding: 8px 14px; border-radius: 10px; background: linear-gradient(135deg,#8f63ee,#6a3fd6); border-color: transparent; color: #fff; font-weight: 600; }
+.doc-actions .file-download:hover:not(:disabled) { filter: brightness(1.08); background: linear-gradient(135deg,#8f63ee,#6a3fd6); border-color: transparent; }
+.doc-review { padding: 8px 14px; border: 1px solid #d9d0ee; border-radius: 10px; background: transparent; color: inherit; font-weight: 600; font-size: 13px; }
+.doc-review:hover:not(:disabled) { border-color: #7346e7; background: rgba(115,70,231,.08); }
+.doc-review:disabled { opacity: .5; cursor: not-allowed; }
+.message.auto { margin: 4px 0 16px; padding: 10px 14px; border: 1px dashed #cfc5e8; border-radius: 12px; font-size: 13px; line-height: 1.5; color: #5b5470; background: #faf8fe; white-space: normal; }
+.message.auto > b { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+.message.auto svg { width: 16px; height: 16px; color: #7b4fd9; }
+.message.auto ul { margin: 6px 0 0; padding-left: 22px; }
+html[data-theme=dark] .doc-card { background: #25202b; border-color: #3a3144; }
+html[data-theme=dark] .doc-card.failed { background: #33222a; border-color: #6b3a45; }
+html[data-theme=dark] .doc-head svg { background: #35294a; color: #c4a6ff; }
+html[data-theme=dark] .doc-ok { color: #7fd1b2; }
+html[data-theme=dark] .doc-issues li.error { color: #f4a1b0; }
+html[data-theme=dark] .doc-issues li.warn { color: #e6c36a; }
+html[data-theme=dark] .doc-review { border-color: #4a3f58; }
+html[data-theme=dark] .message.auto { background: #25202b; border-color: #4a3f58; color: #c4bbc8; }
+
+.doc-card.old { opacity: .62; }
+.doc-card.old:hover { opacity: 1; }

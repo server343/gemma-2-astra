@@ -4,7 +4,9 @@ import { plain } from './markdown.js';
 
 const A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 const width = 12192000, height = 6858000, left = 609600, bodyWidth = 10972800;
-const purple = '3B1F9E', ink = '25222F';
+let purple = '3B1F9E', accent = '4B2BB5';
+const ink = '25222F';
+const darken = hex => hex.match(/../g).map(part => Math.round(parseInt(part, 16) * .78).toString(16).padStart(2, '0')).join('').toUpperCase();
 
 const runs = (items, size, color, bold = false) => items.map(run =>
   '<a:r><a:rPr lang="es-ES" sz="' + size + '"' + (run.b || bold ? ' b="1"' : '') + (run.i ? ' i="1"' : '') + ' dirty="0"><a:solidFill><a:srgbClr val="' + color + '"/></a:solidFill>' +
@@ -28,7 +30,7 @@ function tableFrame(id, block, y) {
   const columns = block.header.length;
   const col = Math.floor(bodyWidth / columns);
   const size = columns > 4 ? 1200 : 1400;
-  const cell = (content, head) => '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>' + runs(content, size, head ? 'FFFFFF' : ink, head) + '</a:p></a:txBody><a:tcPr marL="91440" marR="91440" marT="45720" marB="45720"><a:lnL w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnL><a:lnR w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnR><a:lnT w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnT><a:lnB w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnB><a:solidFill><a:srgbClr val="' + (head ? '4B2BB5' : 'FFFFFF') + '"/></a:solidFill></a:tcPr></a:tc>';
+  const cell = (content, head) => '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>' + runs(content, size, head ? 'FFFFFF' : ink, head) + '</a:p></a:txBody><a:tcPr marL="91440" marR="91440" marT="45720" marB="45720"><a:lnL w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnL><a:lnR w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnR><a:lnT w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnT><a:lnB w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnB><a:solidFill><a:srgbClr val="' + (head ? accent : 'FFFFFF') + '"/></a:solidFill></a:tcPr></a:tc>';
   const rowHeight = 400000;
   const rows = [block.header, ...block.rows];
   return '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="' + id + '" name="Tabla ' + id + '"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>' +
@@ -38,7 +40,7 @@ function tableFrame(id, block, y) {
 }
 
 // Reparte el contenido de cada sección en diapositivas con una cantidad razonable de texto.
-function slidesFrom(blocks, name) {
+export function slidesFrom(blocks, name) {
   const slides = [];
   let deckTitle = null, subtitle = null, current = null;
   const open = title => { current = {title, items:[], tables:[]}; slides.push(current); };
@@ -52,6 +54,7 @@ function slidesFrom(blocks, name) {
     if (block.type === 'heading') current.items.push({runs:block.runs, level:0, bullet:false, heading:true});
     else if (block.type === 'paragraph') current.items.push({runs:block.runs, level:0, bullet:false});
     else if (block.type === 'list') for (const item of block.items) current.items.push({runs:block.ordered ? [{t:(current.items.filter(entry => entry.numbered).length + 1) + '. '}, ...item.runs] : item.runs, level:Math.min(1, item.level), numbered:block.ordered, bullet:!block.ordered});
+    else if (block.type === 'callout') for (const runsList of block.paragraphs) current.items.push({runs:runsList.map(run => ({...run, i:true})), level:0, bullet:false});
     else if (block.type === 'code') current.items.push({runs:[{t:block.lines.join(' ⏎ '), c:true}], level:0, bullet:false});
     else if (block.type === 'table') { current.items.push({table:block}); }
   }
@@ -86,12 +89,20 @@ function slidesFrom(blocks, name) {
   return {deckTitle: deckTitle || (pages.length ? null : name), subtitle, pages: pages.length || deckTitle === null ? pages : []};
 }
 
-export function buildPptx(blocks, {title}) {
-  const deck = slidesFrom(blocks, title);
+export function buildPptx(blocks, {title, meta = {}}) {
+  accent = meta.accent || '4B2BB5';
+  purple = darken(accent);
+  const deck = slidesFrom(blocks, meta.title || title);
+  if (meta.toc && deck.pages.length > 2) {
+    const titles = [...new Set(deck.pages.map(page => page.title.replace(/ \(\d+\)$/, '')))].slice(0, 9);
+    deck.pages.unshift({title:'Contenido', items:titles.map((text, index) => ({runs:[{t:(index + 1) + '. ' + text}], level:0, bullet:false})), lines:0});
+  }
+  const footer = meta.footer || meta.title || title;
+  const slideNumber = (id, number) => '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="Pie"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="' + left + '" y="6400800"/><a:ext cx="' + bodyWidth + '" cy="320040"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" rIns="0" anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="r"/><a:r><a:rPr lang="es-ES" sz="1000"><a:solidFill><a:srgbClr val="8A8A99"/></a:solidFill></a:rPr><a:t>' + esc(footer) + '   ·   </a:t></a:r><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="es-ES" sz="1000"><a:solidFill><a:srgbClr val="8A8A99"/></a:solidFill></a:rPr><a:t>' + number + '</a:t></a:fld></a:p></p:txBody></p:sp>';
   const slides = [];
   const cover = deck.deckTitle || title;
   slides.push('<p:sld ' + A + '><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="' + purple + '"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>' +
-    rectangle(4, left, 3429000, 1371600, 54864, 'C9B8FF') +
+    rectangle(4, left, 3429000, 1371600, 54864, 'FFFFFF') +
     shape(2, 'Título', '<p:ph type="title"/>', left, 1371600, bodyWidth, 1971600, '<a:p><a:pPr algn="l"/>' + runs([{t:cover}], 4400, 'FFFFFF', true) + '</a:p>', 'anchor="b"') +
     shape(3, 'Subtítulo', '<p:ph type="body" idx="1"/>', left, 3640000, bodyWidth, 1200000, '<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr>' + runs([{t:deck.subtitle || 'Gemma 2.1 Astra'}], 2000, 'E2D8FF') + '</a:p>') +
     '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>');
@@ -117,9 +128,9 @@ export function buildPptx(blocks, {title}) {
     }
     flushText();
     slides.push('<p:sld ' + A + '><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>' +
-      rectangle(10, 0, 0, 182880, height, purple) +
+      rectangle(10, 0, 0, 182880, height, accent) +
       shape(2, 'Título', '<p:ph type="title"/>', left, 365760, bodyWidth, 914400, '<a:p>' + runs([{t:page.title}], 3000, purple, true) + '</a:p>', 'anchor="ctr"') +
-      content.join('') + '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>');
+      content.join('') + slideNumber(90, slides.length + 1) + '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>');
   }
   const color = (tag, value) => '<a:' + tag + '><a:srgbClr val="' + value + '"/></a:' + tag + '>';
   const theme = header + '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Astra"><a:themeElements><a:clrScheme name="Astra"><a:dk1>' + '<a:srgbClr val="25222F"/>' + '</a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="3B1F9E"/></a:dk2><a:lt2><a:srgbClr val="F4F1FB"/></a:lt2>' +

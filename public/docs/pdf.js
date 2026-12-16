@@ -44,7 +44,8 @@ const textWidth = (font, text, size) => { let sum = 0; for (const char of text) 
 const literal = text => '(' + text.replace(/[\\()]/g, '\\$&') + ')';
 
 const page = {width:595.28, height:841.89, margin:56, footer:36};
-const colors = {text:'0.11 0.1 0.15', heading:'0.23 0.12 0.62', muted:'0.42 0.4 0.5', line:'0.72 0.7 0.84', head:'0.91 0.89 0.98', code:'0.94 0.93 0.97'};
+const baseColors = {text:'0.11 0.1 0.15', muted:'0.42 0.4 0.5', line:'0.75 0.74 0.84', code:'0.94 0.93 0.97', zebra:'0.973 0.969 0.982'};
+const rgb = (hex, mix = 0) => hex.match(/../g).map(part => ((parseInt(part, 16) + (255 - parseInt(part, 16)) * mix) / 255).toFixed(3)).join(' ');
 
 function runFont(run, base = '') {
   if (run.c) return fonts.c;
@@ -104,7 +105,9 @@ async function deflate(bytes) {
 const latin1 = text => Uint8Array.from(text, char => char.charCodeAt(0) & 255);
 const utf16 = text => '<FEFF' + [...text].map(char => char.codePointAt(0) > 0xffff ? [...char].map(unit => unit.charCodeAt(0).toString(16).padStart(4, '0')).join('') : char.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '>';
 
-export async function buildPdf(blocks, {title}) {
+export async function buildPdf(blocks, {title, meta = {}}) {
+  const accentHex = meta.accent || '4B2BB5';
+  const colors = {...baseColors, heading:rgb(accentHex), head:rgb(accentHex, .88), callout:rgb(accentHex, .93)};
   const pages = [];
   let ops, top;
   const innerWidth = page.width - page.margin * 2;
@@ -121,11 +124,60 @@ export async function buildPdf(blocks, {title}) {
   };
   const rect = (x, top0, width, height, color) => ops.push(color + ' rg ' + x.toFixed(2) + ' ' + y(top0 + height) + ' ' + width.toFixed(2) + ' ' + height.toFixed(2) + ' re f');
   const stroke = (x, top0, width, height) => ops.push(colors.line + ' RG 0.6 w ' + x.toFixed(2) + ' ' + y(top0 + height) + ' ' + width.toFixed(2) + ' ' + height.toFixed(2) + ' re S');
+  const headingLog = [];
+  const tocEntries = [];
+  const first = blocks.find(block => block.type === 'heading' && block.level === 1);
+  const docTitle = meta.title || (first ? plain(first.runs) : title);
+  let skipFirst = meta.cover && first && plain(first.runs).trim().toLowerCase() === docTitle.trim().toLowerCase();
+  if (meta.toc) {
+    let seenTitle = Boolean(meta.cover);
+    for (const block of blocks) {
+      if (block.type !== 'heading') continue;
+      if (block.level === 1 && !seenTitle) { seenTitle = true; continue; }
+      if (skipFirst && block === first) continue;
+      if (block.level <= 2) tocEntries.push({level:block.level, text:plain(block.runs)});
+    }
+  }
+  const tocSlots = [];
+  // Índice con puntos guía; los números de página se rellenan al terminar la maquetación.
+  function drawToc() {
+    if (!tocEntries.length) return;
+    ensure(80);
+    drawLine(wrap([{t:'Índice'}], 17, innerWidth, 'b')[0], page.margin, top + 17, 17, colors.heading);
+    top += 34;
+    for (const entry of tocEntries) {
+      const size = entry.level === 1 ? 11.5 : 10.5, indent = entry.level === 1 ? 0 : 16;
+      ensure(22);
+      const label = wrap([{t:entry.text.length > 80 ? entry.text.slice(0, 79) + '…' : entry.text}], size, innerWidth - indent - 40, entry.level === 1 ? 'b' : '')[0];
+      const used = label.reduce((sum, segment) => sum + segment.width, 0);
+      drawLine(label, page.margin + indent, top + size, size);
+      const dotsFrom = page.margin + indent + used + 6, dotsTo = page.width - page.margin - 26;
+      if (dotsTo > dotsFrom) ops.push(colors.muted + ' RG 0.6 w [0.5 3] 0 d ' + dotsFrom.toFixed(2) + ' ' + y(top + size) + ' m ' + dotsTo.toFixed(2) + ' ' + y(top + size) + ' l S [] 0 d');
+      tocSlots.push({ops, index:ops.length, top:top + size, size});
+      ops.push('');
+      top += size + 9;
+    }
+    top += 10;
+    if (meta.cover) newPage(); else rect(page.margin, top, innerWidth, .6, colors.line), top += 14;
+  }
+  function drawCover() {
+    rect(0, 0, 18, page.height, colors.heading);
+    const lines = wrap([{t:docTitle}], 34, innerWidth - 40, 'b');
+    let at = 250;
+    for (const line of lines) { drawLine(line, page.margin + 20, at, 34, colors.heading); at += 44; }
+    rect(page.margin + 20, at - 12, 70, 4, colors.heading);
+    at += 18;
+    if (meta.subtitle) for (const line of wrap([{t:meta.subtitle}], 16, innerWidth - 40)) { drawLine(line, page.margin + 20, at, 16, colors.muted); at += 22; }
+    let foot = page.height - 150;
+    for (const text of [meta.author, meta.date].filter(Boolean)) { drawLine(wrap([{t:text}], 12, innerWidth - 40)[0], page.margin + 20, foot, 12, colors.text); foot += 18; }
+  }
   newPage();
-  let titled = false;
+  if (meta.cover) { drawCover(); newPage(); if (meta.toc) drawToc(); }
+  let titled = Boolean(meta.cover);
   let previous = null;
   for (const block of blocks) {
     if (block.type === 'heading') {
+      if (skipFirst && block === first) { skipFirst = false; continue; }
       const asTitle = block.level === 1 && !titled;
       if (block.level === 1) titled = true;
       const size = asTitle ? 26 : [0, 19, 15, 12.5][block.level];
@@ -134,8 +186,10 @@ export async function buildPdf(blocks, {title}) {
       const gap = previous ? (asTitle ? 0 : size * 0.7) : 0;
       ensure(gap + lines.length * leading + 36);
       top += gap;
+      if (!asTitle && block.level <= 2) headingLog.push({page:pages.length - 1});
       for (const line of lines) { drawLine(line, page.margin, top + size, size, colors.heading); top += leading; }
       if (asTitle) { rect(page.margin, top + 2, 56, 3, colors.heading); top += 14; } else top += 4;
+      if (asTitle && meta.toc && !meta.cover) drawToc();
     } else if (block.type === 'paragraph') {
       const size = 11, leading = 15.5;
       const lines = wrap(block.runs, size, innerWidth);
@@ -177,6 +231,25 @@ export async function buildPdf(blocks, {title}) {
         index += fit;
       }
       top += 6;
+    } else if (block.type === 'callout') {
+      const size = 10.5, leading = 15, pad = 10;
+      for (const runsList of block.paragraphs) {
+        const lines = wrap(runsList, size, innerWidth - pad * 2 - 6);
+        let index = 0;
+        while (index < lines.length) {
+          ensure(leading * 2 + pad * 2);
+          const fit = Math.max(1, Math.min(lines.length - index, Math.floor((bottom - top - pad * 2) / leading)));
+          const height = fit * leading + pad * 2 - 4;
+          rect(page.margin, top, innerWidth, height, colors.callout);
+          rect(page.margin, top, 3.5, height, colors.heading);
+          for (let n = 0; n < fit; n++) drawLine(lines[index + n], page.margin + pad + 6, top + pad + size - 2 + n * leading, size);
+          top += height + 6;
+          index += fit;
+        }
+      }
+      top += 6;
+    } else if (block.type === 'pagebreak') {
+      if (top > page.margin + 1) newPage();
     } else if (block.type === 'rule') {
       ensure(16);
       ops.push(colors.line + ' RG 0.8 w ' + page.margin + ' ' + y(top + 6) + ' m ' + (page.width - page.margin) + ' ' + y(top + 6) + ' l S');
@@ -197,11 +270,13 @@ export async function buildPdf(blocks, {title}) {
       const draw = (row, head) => {
         const {cells, height} = layout(row, head);
         if (top + height > bottom) { newPage(); drawRow(block.header, true); }
-        drawRow(row, head, layout(row, head));
+        drawRow(row, head, layout(row, head), rowNumber++ % 2 === 1);
       };
-      const drawRow = (row, head, prepared = layout(row, head)) => {
+      let rowNumber = 0;
+      const drawRow = (row, head, prepared = layout(row, head), zebra = false) => {
         let x = page.margin;
         if (head) rect(page.margin, top, innerWidth, prepared.height, colors.head);
+        else if (zebra) rect(page.margin, top, innerWidth, prepared.height, colors.zebra);
         prepared.cells.forEach((lines, column) => {
           stroke(x, top, widths[column], prepared.height);
           lines.forEach((line, n) => drawLine(line, x + pad, top + pad + size + n * leading, size));
@@ -216,13 +291,20 @@ export async function buildPdf(blocks, {title}) {
     }
     previous = block;
   }
-  // Pie de página con numeración.
+  // Números de página del índice (ya conocidos) y pie de página.
+  tocSlots.forEach((slot, index) => {
+    const target = headingLog[index];
+    if (!target) return;
+    const label = String(target.page + 1);
+    slot.ops[slot.index] = 'BT /F1 ' + slot.size + ' Tf ' + baseColors.text + ' rg ' + (page.width - page.margin - textWidth('F1', label, slot.size)).toFixed(2) + ' ' + y(slot.top) + ' Td ' + literal(label) + ' Tj ET';
+  });
   pages.forEach((content, index) => {
+    if (meta.cover && index === 0) return;
     ops = content;
     const label = 'Página ' + (index + 1) + ' de ' + pages.length;
     const width = textWidth('F1', winAnsi(label), 8.5);
     drawLine([{font:'F1', text:winAnsi(label), width}], page.width - page.margin - width, page.height - 30, 8.5, colors.muted);
-    drawLine([{font:'F1', text:winAnsi(title).slice(0, 70), width:0}], page.margin, page.height - 30, 8.5, colors.muted);
+    drawLine([{font:'F1', text:winAnsi(meta.footer || docTitle).slice(0, 70), width:0}], page.margin, page.height - 30, 8.5, colors.muted);
   });
   // Ensamblado de objetos.
   const objects = [];
@@ -237,7 +319,7 @@ export async function buildPdf(blocks, {title}) {
     const stream = add({stream:data});
     kids.push(add('<< /Type /Page /Parent ' + tree + ' 0 R /MediaBox [0 0 ' + page.width + ' ' + page.height + '] /Resources ' + resources + ' /Contents ' + stream + ' 0 R >>'));
   }
-  const info = add('<< /Title ' + utf16(title) + ' /Producer (Gemma 2.1 Astra) /Creator (Gemma 2.1 Astra) >>');
+  const info = add('<< /Title ' + utf16(docTitle) + ' /Producer (Gemma 2.1 Astra) /Creator (Gemma 2.1 Astra) >>');
   objects[catalog - 1] = '<< /Type /Catalog /Pages ' + tree + ' 0 R >>';
   objects[tree - 1] = '<< /Type /Pages /Kids [' + kids.map(id => id + ' 0 R').join(' ') + '] /Count ' + kids.length + ' >>';
   const parts = [latin1('%PDF-1.4\n%âãÏÓ\n')];

@@ -1,7 +1,8 @@
 'use strict';
 import { VoiceController } from './voice/controller.js';
 import { receiveChat } from './voice/chat-stream.js';
-import { extractFiles } from './docs/artifacts.js';
+import { resolveDocuments, reviewMessage, reviewPrompt, compactForModel } from './docs/session.js';
+import { reviewDocument } from './docs/review.js';
 import { buildFile, formats } from './docs/index.js';
 import { extractOfficeText, officeTypes, legacyTypes } from './docs/extract.js';
 
@@ -320,41 +321,95 @@ function renderHistory() {
     nav.append(row);
   }
 }
-function downloadList(files) {
+async function downloadDocument(doc, button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  button.classList.add('busy');
+  try {
+    const {blob, filename} = await buildFile(doc.format, doc.name, doc.markdown);
+    const url = URL.createObjectURL(blob);
+    const link = Object.assign(document.createElement('a'), {href:url, download:filename});
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  } catch (error) {
+    notify('No se pudo crear el archivo: ' + (error.message || 'error desconocido') + '.');
+  } finally {
+    button.disabled = false;
+    button.classList.remove('busy');
+  }
+}
+const reviewCache = new Map();
+function cachedReview(doc) {
+  const key = doc.format + '\0' + doc.request + '\0' + doc.truncated + '\0' + doc.markdown;
+  if (!reviewCache.has(key)) {
+    if (reviewCache.size > 60) reviewCache.delete(reviewCache.keys().next().value);
+    reviewCache.set(key, reviewDocument(doc, {request:doc.request, truncated:doc.truncated}));
+  }
+  return reviewCache.get(key);
+}
+const statusLabels = {created:'Documento creado', updated:'Nueva versión', edited:'Cambios aplicados', 'edit-failed':'Cambios no aplicados'};
+// Una tarjeta por documento: descarga, resumen de la revisión local y acceso a la revisión con IA.
+function documentCards(entry, {latest, live}) {
   const wrap = document.createElement('div');
   wrap.className = 'file-downloads';
-  for (const file of files) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'file-download';
-    const label = document.createElement('span');
-    const filename = file.name + '.' + formats[file.format].extension;
-    label.append(Object.assign(document.createElement('b'), {textContent:filename}), Object.assign(document.createElement('small'), {textContent:'Descargar ' + formats[file.format].label}));
-    button.append(icon('attach'), label);
-    button.onclick = async () => {
-      if (button.disabled) return;
-      button.disabled = true;
-      button.classList.add('busy');
-      try {
-        const {blob, filename:name} = await buildFile(file.format, file.name, file.markdown);
-        const url = URL.createObjectURL(blob);
-        const link = Object.assign(document.createElement('a'), {href:url, download:name});
-        document.body.append(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 30_000);
-      } catch (error) {
-        notify('No se pudo crear el archivo: ' + (error.message || 'error desconocido') + '.');
-      } finally {
-        button.disabled = false;
-        button.classList.remove('busy');
+  const byName = new Map();
+  for (const doc of entry.docs) byName.set(doc.name, doc);
+  for (const doc of byName.values()) {
+    const card = document.createElement('div');
+    card.className = 'doc-card' + (doc.kind === 'edit-failed' ? ' failed' : '');
+    const head = document.createElement('div');
+    head.className = 'doc-head';
+    const title = document.createElement('span');
+    const filename = doc.format ? doc.name + '.' + formats[doc.format].extension : doc.name;
+    title.append(Object.assign(document.createElement('b'), {textContent:filename}), Object.assign(document.createElement('small'), {textContent:statusLabels[doc.kind] + (doc.format ? ' · ' + formats[doc.format].label : '') + (doc.applied > 1 ? ' (' + doc.applied + ')' : '')}));
+    head.append(icon('attach'), title);
+    card.append(head);
+    const outdated = Boolean(doc.markdown) && !live && latest.get(doc.name) !== doc.markdown;
+    if (outdated) card.classList.add('old');
+    if (doc.markdown && !live && outdated) {
+      card.append(Object.assign(document.createElement('p'), {className:'doc-summary', textContent:'Versión anterior: hay una más reciente más abajo.'}));
+    } else if (doc.markdown && !live) {
+      const review = cachedReview(doc);
+      const failures = doc.errors.map(message => ({level:'error', message}));
+      const issues = [...failures, ...review.issues];
+      const summary = document.createElement('p');
+      summary.className = 'doc-summary';
+      summary.textContent = review.summary;
+      card.append(summary);
+      if (issues.length) {
+        const list = document.createElement('ul');
+        list.className = 'doc-issues';
+        for (const issue of issues.slice(0, 5)) list.append(Object.assign(document.createElement('li'), {className:issue.level, textContent:issue.message}));
+        card.append(list);
+      } else card.append(Object.assign(document.createElement('p'), {className:'doc-ok', textContent:'✓ Revisión automática: sin problemas'}));
+    } else if (doc.errors.length) {
+      const list = document.createElement('ul');
+      list.className = 'doc-issues';
+      for (const message of doc.errors.slice(0, 4)) list.append(Object.assign(document.createElement('li'), {className:'error', textContent:message}));
+      card.append(list);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'doc-actions';
+    if (doc.markdown) {
+      const download = Object.assign(document.createElement('button'), {type:'button', className:'file-download', textContent:'Descargar ' + formats[doc.format].label});
+      download.onclick = () => downloadDocument(doc, download);
+      actions.append(download);
+      if (!outdated && !live) {
+        const review = Object.assign(document.createElement('button'), {type:'button', className:'doc-review', textContent:'Revisar y mejorar con IA'});
+        review.title = 'Astra revisa el documento y propone correcciones (consume una respuesta del modelo).';
+        review.disabled = pending.has(activeId);
+        review.onclick = () => void requestReview(doc.name);
+        actions.append(review);
       }
-    };
-    wrap.append(button);
+    }
+    card.append(actions);
+    wrap.append(card);
   }
   return wrap;
 }
-function message(role, text, attachments = [], model, web, images = [], webUnavailable = false) {
+function message(role, text, attachments = [], model, web, images = [], webUnavailable = false, entry = null, context = {}) {
   const el = document.createElement('div');
   el.className = 'message ' + role;
   if (role === 'assistant') {
@@ -369,8 +424,8 @@ function message(role, text, attachments = [], model, web, images = [], webUnava
     el.append(name);
     const body = document.createElement('div');
     body.className = 'answer-body';
-    const generated = extractFiles(text);
-    body.innerHTML = markdown.render(generated.text);
+    const shown = entry ? entry.text : text;
+    body.innerHTML = markdown.render(shown);
     for (const [index, url] of images.entries()) {
       if (typeof url !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/.test(url)) continue;
       const figure = document.createElement('figure');
@@ -408,7 +463,7 @@ function message(role, text, attachments = [], model, web, images = [], webUnava
         body.append(heading, sources);
       }
     }
-    if (generated.files.length) body.append(downloadList(generated.files));
+    if (entry?.docs.length) body.append(documentCards(entry, context));
     for (const table of body.querySelectorAll('table')) {
       const wrap = document.createElement('div');
       wrap.className = 'answer-table';
@@ -430,16 +485,36 @@ function message(role, text, attachments = [], model, web, images = [], webUnava
   }
   list.append(el);
 }
+function autoMessage(item) {
+  const el = document.createElement('div');
+  el.className = 'message auto';
+  const label = document.createElement('b');
+  label.append(icon('spark'), item.label || 'Revisión del documento');
+  el.append(label);
+  if (item.issues?.length) {
+    const items = document.createElement('ul');
+    for (const issue of item.issues.slice(0, 4)) items.append(Object.assign(document.createElement('li'), {textContent:issue}));
+    el.append(items);
+  }
+  list.append(el);
+}
 function render() {
   const chat = chats.find(item => item.id === activeId);
   $('#welcome').hidden = Boolean(chat);
   list.replaceChildren();
   if (chat) {
-    for (const item of chat.messages) {
-      if (item.attachments) message(item.role, item.prompt, item.attachments);
-      else message(item.role, contentText(item.content), [], item.model, item.web, item.images, item.webUnavailable);
+    const resolved = resolveDocuments(chat.messages);
+    const latest = new Map();
+    for (const entry of resolved) for (const doc of entry.docs) if (doc.markdown) latest.set(doc.name, doc.markdown);
+    chat.messages.forEach((item, index) => {
+      if (item.auto) autoMessage(item);
+      else if (item.attachments) message(item.role, item.prompt, item.attachments);
+      else message(item.role, contentText(item.content), [], item.model, item.web, item.images, item.webUnavailable, item.role === 'assistant' ? resolved[index] : null, {latest, live:false});
+    });
+    if (partial.get(activeId)) {
+      const live = resolveDocuments([...chat.messages, {role:'assistant', content:partial.get(activeId)}], {partialLast:true}).at(-1);
+      message('assistant', partial.get(activeId), [], undefined, undefined, [], false, live, {latest, live:true});
     }
-    if (partial.get(activeId)) message('assistant',partial.get(activeId));
     if (pending.has(activeId) && (!partial.get(activeId) || responseState.get(activeId)==='searching')) {
       const searching = responseState.get(activeId)==='searching';
       const indicator = document.createElement('div');
@@ -541,6 +616,75 @@ async function filePart(file) {
   if (/\.pdf$/i.test(file.name)) return {type:'file', file:{filename:file.name, file_data:data}};
   return {type:'image_url', image_url:{url:data}};
 }
+// Pide la respuesta al modelo con el historial compactado (solo la versión vigente de cada documento,
+// adjuntos antiguos resumidos) y la añade a la conversación.
+async function answerTurn(chat, controller, voiceToken = null) {
+  const id = chat.id;
+  const response = await apiRequest('/api/chat', {
+    method:'POST', signal:controller.signal, headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({stream:true, messages:compactForModel(chat.messages)})
+  });
+  let frame = null;
+  const result = await receiveChat(response,delta=>{
+    responseState.delete(id);
+    partial.set(id,(partial.get(id)||'')+delta);
+    if (voiceToken !== null && activeId === id) voice.chunk(delta,voiceToken);
+    if(frame===null)frame=requestAnimationFrame(()=>{frame=null;if(activeId===id && pending.get(id)===controller)render();});
+  },controller.signal,state=>{
+    responseState.set(id,state);
+    if(activeId===id)render();
+  });
+  if (!response.ok || typeof result.text !== 'string') throw new Error(typeof result.error === 'string' ? result.error : 'No se pudo obtener una respuesta.');
+  if (controller.signal.aborted) throw new DOMException('Cancelado', 'AbortError');
+  partial.delete(id);
+  chat.messages.push({role:'assistant', content:result.text, model:result.model, web:result.web, images:result.images, webUnavailable:result.webUnavailable});
+  await saveChat(chat);
+  return result;
+}
+// Turno de revisión: el mensaje lo genera la app (no el usuario) y la respuesta debería ser solo cambios (astra-edit).
+async function reviewTurn(chat, controller, auto) {
+  chat.messages.push({role:'user', content:auto.content, auto:true, label:auto.label, issues:auto.issues});
+  if (activeId === chat.id) render();
+  try {
+    await saveChat(chat);
+    await answerTurn(chat, controller);
+    return true;
+  } catch (error) {
+    if (chat.messages.at(-1)?.auto) chat.messages.pop();
+    partial.delete(chat.id);
+    await saveChat(chat).catch(() => {});
+    notify(controller.signal.aborted ? 'Revisión detenida. Se mantiene la versión anterior del documento.' : 'No se pudo completar la revisión; se mantiene la versión anterior.');
+    return false;
+  }
+}
+// Revisión automática: solo si el análisis local (gratuito) detecta errores objetivos; una sola ronda para acotar el consumo.
+async function autoReview(chat, controller) {
+  if (controller.signal.aborted) return;
+  const items = reviewMessage(resolveDocuments(chat.messages).at(-1)).filter(item => item.review.errors.length);
+  if (!items.length) return;
+  const name = items[0].doc.name;
+  await reviewTurn(chat, controller, {content:reviewPrompt(items), label:'Revisión automática de «' + name + '»', issues:items.flatMap(item => item.review.errors.map(issue => issue.message))});
+}
+async function requestReview(name) {
+  const chat = chats.find(item => item.id === activeId);
+  if (!chat || pending.has(chat.id)) return;
+  const resolved = resolveDocuments(chat.messages);
+  const doc = resolved.flatMap(entry => entry.docs).filter(item => item.name === name && item.markdown).at(-1);
+  if (!doc) return;
+  const review = reviewDocument(doc, {request:doc.request});
+  const controller = new AbortController();
+  pending.set(chat.id, controller);
+  notify('');
+  render();
+  try {
+    await reviewTurn(chat, controller, {content:reviewPrompt([{doc, review}], {manual:true, name}), label:'Revisión solicitada de «' + name + '»', issues:[]});
+  } finally {
+    partial.delete(chat.id);
+    responseState.delete(chat.id);
+    pending.delete(chat.id);
+    if (activeId === chat.id) render();
+  }
+}
 async function submitMessage(event, voiceTurn = false) {
   event.preventDefault();
   if ($('#send').disabled || pending.has(activeId)) return;
@@ -571,24 +715,8 @@ async function submitMessage(event, voiceTurn = false) {
     if (activeId === id) render();
     await saveChat(chat);
     controller.signal.throwIfAborted();
-    const response = await apiRequest('/api/chat', {
-      method:'POST', signal:controller.signal, headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({stream:true,messages:chat.messages.map(({role, content}) => ({role, content}))})
-    });
-    let frame = null;
-    const result = await receiveChat(response,delta=>{
-      responseState.delete(id);
-      partial.set(id,(partial.get(id)||'')+delta);
-      if (activeId === id) voice.chunk(delta,voiceToken);
-      if(frame===null)frame=requestAnimationFrame(()=>{frame=null;if(activeId===id && pending.get(id)===controller)render();});
-    },controller.signal,state=>{
-      responseState.set(id,state);
-      if(activeId===id)render();
-    });
-    if (!response.ok || typeof result.text !== 'string') throw new Error(typeof result.error === 'string' ? result.error : 'No se pudo obtener una respuesta.');
-    if (controller.signal.aborted) throw new DOMException('Cancelado', 'AbortError');
-    chat.messages.push({role:'assistant', content:result.text, model:result.model, web:result.web, images:result.images, webUnavailable:result.webUnavailable});
-    await saveChat(chat);
+    await answerTurn(chat, controller, voiceToken);
+    await autoReview(chat, controller);
     if(activeId===id)voice.finish(voiceToken);
   } catch (error) {
     if(voice.token===voiceToken)voice.reset();

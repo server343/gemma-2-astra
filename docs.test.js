@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createZip, readZip } from './public/docs/zip.js';
 import { extractOfficeText } from './public/docs/extract.js';
 import { parseDocument, safeName } from './public/docs/markdown.js';
-import { extractFiles } from './public/docs/artifacts.js';
+import { extractBlocks } from './public/docs/artifacts.js';
 import { buildFile } from './public/docs/index.js';
 
 const sample = `# Informe solar
@@ -45,16 +45,20 @@ test('markdown subset becomes blocks', () => {
   assert.equal(safeName('Informe Año 2026!.pdf'), 'Informe-Ano-2026');
 });
 
-test('astra-file blocks become downloads and unfinished ones are hidden', () => {
+test('astra-file and astra-edit blocks are detected, and unfinished ones are hidden while streaming', () => {
   const reply = 'Aquí tienes.\n\n```astra-file format=docx name="Mi informe"\n# Hola\n\ntexto\n```\n\nListo.';
-  const {text, files} = extractFiles(reply);
-  assert.equal(files.length, 1);
-  assert.deepEqual([files[0].format, files[0].name], ['docx', 'Mi-informe']);
-  assert.match(files[0].markdown, /^# Hola/);
+  const {text, blocks} = extractBlocks(reply);
+  assert.equal(blocks.length, 1);
+  assert.deepEqual([blocks[0].kind, blocks[0].format, blocks[0].name], ['file', 'docx', 'Mi-informe']);
+  assert.match(blocks[0].body, /^# Hola/);
   assert.doesNotMatch(text, /astra-file|# Hola/);
-  assert.match(extractFiles('Voy.\n```astra-file format=pdf name=x\n# Titulo\nmedio').text, /Preparando el archivo/);
-  assert.equal(extractFiles('```astra-file format=exe name=x\n# a\n```').files.length, 0);
-  assert.equal(extractFiles('Sin archivos').text, 'Sin archivos');
+  assert.match(extractBlocks('Voy.\n```astra-file format=pdf name=x\n# Titulo\nmedio', {final:false}).text, /Preparando el archivo/);
+  const cut = extractBlocks('Voy.\n```astra-file format=pdf name=x\n# Titulo\nmedio');
+  assert.equal(cut.blocks[0].truncated, true);
+  assert.equal(extractBlocks('```astra-file format=exe name=x\n# a\n```').blocks.length, 0);
+  const edit = extractBlocks('Hecho.\n```astra-edit name=informe\n@@ delete ## Datos\n```');
+  assert.deepEqual([edit.blocks[0].kind, edit.blocks[0].name], ['edit', 'informe']);
+  assert.equal(extractBlocks('Sin archivos').text, 'Sin archivos');
 });
 
 test('generated Word, PowerPoint and PDF files are valid packages', async () => {

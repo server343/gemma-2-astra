@@ -1,22 +1,63 @@
 import { readCompletion } from './completion-stream.js';
 
-const astraIdentity = 'Eres Gemma 2.1 Astra, una versión mejorada de Gemma 2.0 Astra, que a su vez mejoró Gemma 1.0 Astra. Te creó el grupo de código abierto Gemma AI. Tus desarrolladores son Pol Valero García e Iván Armengol Roca. Explica estos datos cuando sean relevantes para la pregunta.';
+const astraIdentity = 'Eres Gemma 2.1 Astra, versión mejorada de Gemma 2.0 Astra, creada por el grupo de código abierto Gemma AI (desarrolladores: Pol Valero García e Iván Armengol Roca). Menciónalo solo si es relevante.';
 
-// Instrucciones comunes a todos los proveedores. La API no cambia: solo mejora lo que reciben los mismos modelos.
-const reasoningGuide = [
-  'Razonamiento: antes de responder, identifica qué se pide exactamente, qué datos hay y qué falta. En problemas de varios pasos (cálculo, lógica, código, planificación, análisis de datos) descompón el problema, razona paso a paso, comprueba cada operación y verifica el resultado final con otro método, un caso de prueba o una estimación de orden de magnitud antes de escribirlo.',
-  'Si la pregunta es ambigua en un detalle menor, elige la interpretación más razonable y decláralo en una frase; si la ambigüedad cambia el resultado de forma importante, pregunta. Distingue hechos, inferencias y suposiciones. No inventes datos, citas ni cifras. Muestra solo el razonamiento necesario para que el usuario pueda comprobar la respuesta y termina con la conclusión clara.'
-].join('\n');
-const attachmentGuide = 'Adjuntos: pueden ser PDF, documentos Word, presentaciones PowerPoint, hojas de cálculo Excel e imágenes. Word, PowerPoint y Excel llegan como texto extraído (los títulos con #, las listas con -, las tablas en Markdown o CSV y las diapositivas numeradas). Léelos completos antes de responder, cita el archivo, la sección, la diapositiva o la hoja de donde sale cada dato y no mezcles documentos distintos. En imágenes, describe lo relevante, transcribe el texto visible y, en gráficos y tablas, lee ejes, unidades y valores. Si el texto extraído parece incompleto, desordenado o escaneado, indícalo en lugar de suponer.';
-const fileGuide = [
-  'Creación de archivos: si el usuario te pide un PDF, un documento Word o una presentación PowerPoint (o un informe, carta, contrato, CV, guion o similar en esos formatos), escribe el contenido completo y final dentro de un único bloque con esta forma exacta, y la aplicación lo convertirá en un archivo descargable:',
-  '```astra-file format=pdf name=nombre-corto-del-archivo',
-  '# Título del documento',
-  '(contenido en Markdown)',
+// Mensaje de sistema modular: las partes largas solo se envían cuando la conversación las necesita (ahorro de tokens).
+// El orden es estable (lo fijo primero) para que los proveedores puedan reutilizar el prefijo en caché.
+const coreGuide = 'Responde en el idioma del usuario, empezando por lo concreto y con la extensión que pida la pregunta. Razona paso a paso, comprueba los cálculos y verifica el resultado antes de concluir; no inventes datos ni cifras, distingue hechos de suposiciones y pregunta en una frase si falta algo esencial. Usa Markdown limpio: listas, y tablas con encabezados y unidades para comparar datos. Sin saludos de relleno ni repeticiones.';
+const attachmentGuide = 'Adjuntos: PDF, Word, PowerPoint y Excel llegan como texto extraído (títulos con #, listas con -, tablas en Markdown o CSV, diapositivas numeradas); las imágenes, como imagen. Léelos completos, cita archivo, sección, diapositiva u hoja de cada dato y no mezcles documentos. En imágenes y gráficos transcribe el texto y lee ejes, unidades y valores. Si el texto parece incompleto o escaneado, dilo.';
+const documentGuide = [
+  'DOCUMENTOS (PDF, Word, PowerPoint): solo cuando el usuario pida un archivo o cambios en uno.',
+  '1. Cumple sus instrucciones al pie de la letra: formato, idioma, número de páginas o diapositivas, secciones, tono, público, color y datos. Si falta un dato esencial, pregunta en una frase; si no, decide con criterio profesional y no dejes marcadores como [Nombre] ni «lorem ipsum».',
+  '2. Entrega el archivo en UN bloque (la app lo convierte en descarga):',
+  '```astra-file format=pdf|docx|pptx name=nombre-corto',
+  '---',
+  'title: …  subtitle: …  author: …  date: …  (opcionales, uno por línea)',
+  'cover: sí|no   toc: sí|no   color: morado|azul|verde|rojo|naranja|turquesa|gris|negro|#RRGGBB',
+  '---',
+  '# Título',
+  '## Sección',
+  'contenido',
   '```',
-  'Usa format=pdf, format=docx o format=pptx. Dentro del bloque solo se admite este Markdown: # título del documento (una vez), ## secciones, ### subsecciones, párrafos, **negrita**, *cursiva*, `código`, listas con - o 1., tablas con | y --- como separador, --- como línea y bloques de código con ~~~ (nunca con tres tildes inversas). En format=pptx, # es la portada (con una frase de subtítulo debajo), cada ## es una diapositiva y cada diapositiva debe tener pocas frases breves o viñetas, no párrafos largos. No añadas imágenes ni HTML.',
-  'Fuera del bloque escribe solo una o dos frases (qué contiene el archivo y cualquier aviso importante), sin repetir el contenido. Genera el bloque solo cuando se pida un archivo; no lo uses para respuestas normales. Si falta información esencial, pregúntala antes. Cuando el usuario pida cambios en un archivo anterior, devuelve el documento completo actualizado en un bloque nuevo.'
+  'Markdown admitido: # título (una vez), ## secciones, ### subsecciones, párrafos, **negrita**, *cursiva*, `código`, listas (- o 1.), tablas con | y ---, > aviso destacado, --- línea, +++ salto de página, código con ~~~. Sin imágenes ni HTML.',
+  'Calidad: informes con resumen inicial, títulos descriptivos, párrafos breves, tablas con unidades y fuente, y conclusiones o próximos pasos; sin relleno. Usa cover y toc en documentos de 4 o más páginas o si se piden. Presentaciones: # portada con una frase de subtítulo, cada ## una diapositiva con una idea, 3-6 puntos de 15 palabras como máximo, títulos que expresen la conclusión y cierre con próximos pasos.',
+  'Fuera del bloque escribe 1-2 frases como máximo y no repitas el contenido.',
+  '3. Para modificar un archivo existente NO lo reescribas; responde solo con los cambios:',
+  '```astra-edit name=nombre',
+  '@@ replace ## Sección',
+  'nuevo contenido de esa sección',
+  '@@ insert-after ## Sección',
+  '## Sección nueva',
+  '@@ delete ## Sección',
+  '@@ text',
+  '- texto exacto anterior',
+  '+ texto nuevo',
+  '@@ meta color: azul',
+  '@@ append',
+  '```',
+  'Usa astra-file completo solo si cambia más de la mitad o el formato. Lo que va entre corchetes en el historial ([Archivo…], [Adjunto…]) son resúmenes: no los imites.',
+  '4. Si recibes «Revisión automática» o «Revisión solicitada», corrige solo lo indicado o lo que mejore de verdad, con astra-edit; si no hay nada que cambiar, responde «Sin cambios».'
 ].join('\n');
+const documentWords = /(?<![\p{L}])(pdf|docx?|word|pptx?|powerpoint|presentaci[oó]n|presentaciones|diapositivas?|slides?|informe|documento|archivo|plantilla|carta|curr[ií]culum|cv|contrato|acta|factura|propuesta|presupuesto|memoria|ensayo|descarga|descargar|exporta|revisi[oó]n)(?![\p{L}])/iu;
+
+function messageText(message) {
+  return typeof message?.content === 'string' ? message.content : Array.isArray(message?.content) ? message.content.map(part => part.type === 'text' ? part.text : '').join('\n') : '';
+}
+export function needsDocumentGuide(messages) {
+  const user = messages.findLast(message => message.role === 'user');
+  // Con adjuntos, solo cuenta el texto escrito por el usuario (la primera parte), no el contenido de los archivos.
+  const last = typeof user?.content === 'string' ? user.content : user?.content?.find(part => part.type === 'text')?.text || '';
+  return documentWords.test(last.slice(0, 1500)) || messages.some(message => message.role === 'assistant' && /astra-(file|edit)|\[Archivo «/.test(messageText(message)));
+}
+export function systemPrompt(messages, {webSearch = false, search = true, attachments = true} = {}) {
+  const parts = [astraIdentity, coreGuide];
+  if (attachments && messages.some(message => Array.isArray(message.content))) parts.push(attachmentGuide);
+  if (needsDocumentGuide(messages)) parts.push(documentGuide);
+  if (search) parts.push(webSearch
+    ? 'Busca en internet solo si el usuario lo pide o necesitas información actual o verificar un dato; cita con enlaces Markdown las fuentes junto a cada afirmación y, si no hay respaldo suficiente, dilo.'
+    : 'La búsqueda web está desactivada en este turno; no afirmes haber consultado internet.');
+  return parts.join('\n');
+}
 
 // Order and image support correspond to OpenRouter's public model catalog.
 const routes = [
@@ -63,19 +104,7 @@ function createOpenRouter(request = fetch, now = Date.now) {
     const body = {
       ...(webSearch && { tools: [{ type: 'openrouter:web_search' }] }),
       temperature: 0.4,
-      messages: [{ role: 'system', content: [
-        astraIdentity,
-        'Responde en el idioma y con el formato solicitados.',
-        reasoningGuide,
-        attachmentGuide,
-        'Empieza por la respuesta concreta. Ajusta la extensión a la pregunta. En informes largos, abre con un breve resumen de hallazgos y organiza los detalles bajo títulos descriptivos.',
-        'Usa Markdown legible: párrafos breves, listas numeradas para secuencias y tablas para comparar datos homogéneos. En cada tabla incluye encabezados, unidades y una fila por elemento. Mantén criterios y precisión numérica consistentes.',
-        'Comprueba que las conclusiones concuerdan con los datos. Señala la información ausente sin inventar cifras. Evita repetir el resumen, los saludos de relleno y los encabezados vacíos.',
-        fileGuide,
-        webSearch
-          ? 'Busca en internet cuando el usuario lo solicite o cuando necesites información actualizada o verificar un dato. Para consultas que puedas responder sin buscar, responde directamente. Cuando uses la búsqueda, cita con enlaces Markdown las fuentes junto a las afirmaciones que respaldan. Si no encuentras respaldo suficiente, indícalo.'
-          : 'La búsqueda web está desactivada para este turno. No afirmes haber consultado internet en tiempo real.'
-      ].join('\n') }, ...messages],
+      messages: [{ role: 'system', content: systemPrompt(messages, { webSearch }) }, ...messages],
       ...(parts.some(p => p.type === 'file') && { plugins: [{ id: 'file-parser', pdf: { engine: 'pdf-text' } }] })
     };
     let quota = false;
@@ -155,7 +184,7 @@ export function createRouter(request = fetch, now = Date.now) {
     if ((!process.env.NVIDIA_API_KEY && !process.env.GROQ_API_KEY) || parts.some(part => part.type === 'image_url' || part.type === 'file')) {
       throw openrouterError || failure(503, 'No hay un proveedor configurado compatible con estos archivos.');
     }
-    const system = [astraIdentity, 'Responde en el idioma del usuario con claridad y usa los archivos de texto adjuntos como fuente (incluido el texto extraído de Word, PowerPoint y Excel).', reasoningGuide, fileGuide, 'No tienes acceso a búsqueda web en este turno. Si la información actual es necesaria, explica que no puedes verificarla.'].join('\n');
+    const system = systemPrompt(messages, { search:false, attachments:false }) + ' Sin acceso a búsqueda web: si hace falta información actual, explica que no puedes verificarla.';
     let quota = false;
     let networkError = false;
     let credentialError = false;

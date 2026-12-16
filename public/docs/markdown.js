@@ -23,8 +23,52 @@ export const plain = runs => runs.map(run => run.t).join('');
 const splitRow = line => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map(cell => cell.replace(/\\\|/g, '|').trim());
 const isSeparator = line => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line) && line.includes('-');
 
+const colorNames = {
+  morado:'4B2BB5', violeta:'4B2BB5', purple:'4B2BB5', azul:'1F4FBF', blue:'1F4FBF', verde:'13795B', green:'13795B',
+  rojo:'B3261E', red:'B3261E', naranja:'C2570C', orange:'C2570C', turquesa:'0E7490', teal:'0E7490', cian:'0E7490',
+  gris:'3F4655', gray:'3F4655', grey:'3F4655', negro:'22252E', black:'22252E', rosa:'B4236B', pink:'B4236B', marron:'8A5A2B', dorado:'9A7410'
+};
+export const defaultAccent = '4B2BB5';
+export function accentColor(value) {
+  const text = String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const hex = /^#?([0-9a-f]{6})$/.exec(text);
+  return hex ? hex[1].toUpperCase() : colorNames[text] || defaultAccent;
+}
+const truthy = value => /^(s[ií]|si|yes|true|1|on|activado)$/i.test(String(value ?? '').trim());
+
+// Cabecera opcional ---clave: valor--- al principio del documento.
+export function splitFrontMatter(markdown) {
+  const text = String(markdown).replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
+  const match = /^\s*---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text);
+  const meta = {};
+  if (!match || !/^[\w\-áéíóúñ ]+:/m.test(match[1])) return {meta:normalizeMeta({}), body:text};
+  for (const line of match[1].split('\n')) {
+    const pair = /^\s*([\w\-áéíóúñ]+)\s*:\s*(.*?)\s*$/.exec(line);
+    if (pair) meta[pair[1].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')] = pair[2].replace(/^["']|["']$/g, '');
+  }
+  return {meta:normalizeMeta(meta), body:text.slice(match[0].length)};
+}
+function normalizeMeta(raw) {
+  const pick = (...keys) => keys.map(key => raw[key]).find(value => value !== undefined && value !== '');
+  return {
+    title:pick('title', 'titulo'), subtitle:pick('subtitle', 'subtitulo'), author:pick('author', 'autor'), date:pick('date', 'fecha'),
+    footer:pick('footer', 'pie'), cover:truthy(pick('cover', 'portada')), toc:truthy(pick('toc', 'indice', 'index')),
+    accent:accentColor(pick('color', 'colour', 'accent', 'tema', 'theme'))
+  };
+}
+
 export function parseDocument(markdown) {
-  const lines = String(markdown).replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n');
+  const {body} = splitFrontMatter(markdown);
+  return parseBlocks(body);
+}
+// Documento completo: opciones de la cabecera + bloques.
+export function parseDocumentFull(markdown) {
+  const {meta, body} = splitFrontMatter(markdown);
+  return {meta, blocks:parseBlocks(body)};
+}
+
+function parseBlocks(source) {
+  const lines = String(source).replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n');
   const blocks = [];
   let paragraph = [];
   const flush = () => { if (paragraph.length) blocks.push({type:'paragraph', runs:parseInline(paragraph.join(' '))}); paragraph = []; };
@@ -41,7 +85,16 @@ export function parseDocument(markdown) {
     }
     const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
     if (heading) { flush(); blocks.push({type:'heading', level:Math.min(3, heading[1].length), runs:parseInline(heading[2])}); continue; }
+    if (/^\s*\+{3,}\s*$/.test(line)) { flush(); blocks.push({type:'pagebreak'}); continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); blocks.push({type:'rule'}); continue; }
+    if (/^\s*>/.test(line)) {
+      flush();
+      const quote = [];
+      for (; i < lines.length && /^\s*>/.test(lines[i]); i++) quote.push(lines[i].replace(/^\s*>\s?/, ''));
+      i--;
+      blocks.push({type:'callout', paragraphs:quote.join('\n').split(/\n{2,}|\n(?=\s*[-*]\s)/).map(part => part.replace(/\n/g, ' ').trim()).filter(Boolean).map(parseInline)});
+      continue;
+    }
     if (line.includes('|') && i + 1 < lines.length && isSeparator(lines[i + 1])) {
       flush();
       const header = splitRow(line);
@@ -68,7 +121,7 @@ export function parseDocument(markdown) {
       blocks.push({type:'list', ordered, items});
       continue;
     }
-    paragraph.push(line.trim().replace(/^>\s?/, ''));
+    paragraph.push(line.trim());
   }
   flush();
   return blocks;

@@ -96,3 +96,20 @@ test('Excel workbooks are read as CSV per sheet and tampered files are rejected'
   const wrong = await bytes(createZip([{name:'x.txt', data:'x'}]));
   await assert.rejects(() => extractOfficeText('malo.docx', wrong), /Word válido/);
 });
+
+test('the preview layout is the same one used for the downloadable PDF', async () => {
+  const {layoutPdf} = await import('./public/docs/pdf.js');
+  const {parseDocumentFull} = await import('./public/docs/markdown.js');
+  const {planDeck} = await import('./public/docs/pptx.js');
+  const md = '---\ncover: sí\ntoc: sí\ncolor: verde\n---\n# Plan\n\n## A\n\n' + 'texto '.repeat(900) + '\n\n## B\n\n| x | y |\n|---|---|\n| 1 | 2 |\n';
+  const {meta, blocks} = parseDocumentFull(md);
+  const {pages, size} = layoutPdf(blocks, {title:'Plan', meta});
+  assert.ok(pages.length >= 4, 'portada + índice + contenido');
+  assert.ok(size.width > 500 && size.height > 800);
+  assert.ok(pages.every(ops => ops.every(op => typeof op === 'string')));
+  assert.ok(pages.flat().some(op => /\(Índice\) Tj/.test(op)), 'el índice se dibuja');
+  const pdf = new TextDecoder('latin1').decode(await bytes((await buildFile('pdf', 'plan', md)).blob));
+  assert.equal(Number(/\/Count (\d+)/.exec(pdf)[1]), pages.length);
+  const deck = planDeck(blocks, {title:'Plan', meta:{...meta, toc:true}});
+  assert.ok(deck.pages.length >= 2);
+});

@@ -3,6 +3,7 @@ import { VoiceController } from './voice/controller.js';
 import { receiveChat } from './voice/chat-stream.js';
 import { resolveDocuments, reviewMessage, reviewPrompt, compactForModel } from './docs/session.js';
 import { reviewDocument } from './docs/review.js';
+import { createPreview } from './docs/preview.js';
 import { buildFile, formats } from './docs/index.js';
 import { extractOfficeText, officeTypes, legacyTypes } from './docs/extract.js';
 
@@ -351,6 +352,75 @@ function cachedReview(doc) {
   }
   return reviewCache.get(key);
 }
+// ---- Visor de documentos dentro de la web ----
+const zoomSteps = [0.5, 0.75, 1, 1.25, 1.5, 2];
+let viewer = null;
+function viewerPage() {
+  if (!viewer) return;
+  const {view} = viewer;
+  const body = $('#viewerBody');
+  let index = 0;
+  if (view.kind === 'deck') index = view.index;
+  else [...view.element.children].forEach((child, i) => { if (child.getBoundingClientRect().top - body.getBoundingClientRect().top <= 60) index = i; });
+  viewer.index = index;
+  $('#viewerPage').textContent = (index + 1) + ' / ' + view.count;
+}
+function openViewer(doc) {
+  let view;
+  try { view = createPreview(doc.format, doc.markdown, doc.name); }
+  catch (error) { notify('No se pudo mostrar el documento: ' + (error.message || 'error desconocido') + '.'); return; }
+  const dialog = $('#docViewer');
+  const body = $('#viewerBody');
+  const label = formats[doc.format].label;
+  viewer = {view, doc, index:0};
+  $('#viewerTitle').textContent = doc.name + '.' + formats[doc.format].extension;
+  $('#viewerMeta').textContent = label + ' · ' + cachedReview(doc).summary;
+  $('#viewerNote').textContent = doc.format === 'pdf' ? 'Así se verá el PDF al descargarlo.' : 'Vista previa: el diseño final se ajusta al abrir el archivo en ' + (doc.format === 'docx' ? 'Word' : 'PowerPoint') + '.';
+  body.dataset.kind = view.kind;
+  body.replaceChildren(view.element);
+  body.scrollTop = 0;
+  $('#viewerZoomGroup').hidden = view.kind === 'deck';
+  $('#viewerPager').hidden = view.count < 2;
+  $('#viewerZoomValue').textContent = '100%';
+  if (!dialog.open) dialog.showModal();
+  view.resize(body.clientWidth);
+  viewerPage();
+  view.element.addEventListener?.('slidechange', viewerPage);
+  body.focus();
+}
+function viewerZoom(direction) {
+  if (!viewer || viewer.view.kind === 'deck') return;
+  const {view} = viewer;
+  const current = zoomSteps.indexOf(zoomSteps.reduce((best, step) => Math.abs(step - view.zoom) < Math.abs(best - view.zoom) ? step : best));
+  view.zoom = zoomSteps[Math.max(0, Math.min(zoomSteps.length - 1, current + direction))];
+  $('#viewerZoomValue').textContent = Math.round(view.zoom * 100) + '%';
+  view.render();
+}
+function viewerMove(direction) {
+  if (!viewer) return;
+  const {view} = viewer;
+  if (view.kind === 'deck') view.show(view.index + direction);
+  else view.goTo(viewer.index + direction);
+}
+$('#viewerClose').onclick = () => $('#docViewer').close();
+$('#docViewer').addEventListener('close', () => { viewer = null; $('#viewerBody').replaceChildren(); });
+$('#docViewer').addEventListener('click', event => { if (event.target === event.currentTarget) event.currentTarget.close(); });
+$('#viewerZoomIn').onclick = () => viewerZoom(1);
+$('#viewerZoomOut').onclick = () => viewerZoom(-1);
+$('#viewerNext').onclick = () => viewerMove(1);
+$('#viewerPrev').onclick = () => viewerMove(-1);
+$('#viewerDownload').onclick = event => viewer && downloadDocument(viewer.doc, event.currentTarget);
+$('#viewerBody').addEventListener('scroll', () => requestAnimationFrame(viewerPage), {passive:true});
+$('#docViewer').addEventListener('keydown', event => {
+  if (!viewer) return;
+  if (['ArrowRight', 'PageDown'].includes(event.key) && viewer.view.kind === 'deck') { event.preventDefault(); viewerMove(1); }
+  if (['ArrowLeft', 'PageUp'].includes(event.key) && viewer.view.kind === 'deck') { event.preventDefault(); viewerMove(-1); }
+  if ((event.key === '+' || event.key === '=') && viewer.view.kind !== 'deck') { event.preventDefault(); viewerZoom(1); }
+  if (event.key === '-' && viewer.view.kind !== 'deck') { event.preventDefault(); viewerZoom(-1); }
+});
+let resizeFrame = null;
+new ResizeObserver(() => { if (!viewer || resizeFrame) return; resizeFrame = requestAnimationFrame(() => { resizeFrame = null; viewer?.view.resize($('#viewerBody').clientWidth); viewerPage(); }); }).observe($('#viewerBody'));
+
 const statusLabels = {created:'Documento creado', updated:'Nueva versión', edited:'Cambios aplicados', 'edit-failed':'Cambios no aplicados'};
 // Una tarjeta por documento: descarga, resumen de la revisión local y acceso a la revisión con IA.
 function documentCards(entry, {latest, live}) {
@@ -395,6 +465,12 @@ function documentCards(entry, {latest, live}) {
     const actions = document.createElement('div');
     actions.className = 'doc-actions';
     if (doc.markdown) {
+      if (!live) {
+        const view = Object.assign(document.createElement('button'), {type:'button', className:'doc-view', textContent:'Ver documento'});
+        view.setAttribute('aria-label', 'Ver ' + filename + ' en la web');
+        view.onclick = () => openViewer(doc);
+        actions.append(view);
+      }
       const download = Object.assign(document.createElement('button'), {type:'button', className:'file-download', textContent:'Descargar ' + formats[doc.format].label});
       download.onclick = () => downloadDocument(doc, download);
       actions.append(download);

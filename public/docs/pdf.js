@@ -105,7 +105,8 @@ async function deflate(bytes) {
 const latin1 = text => Uint8Array.from(text, char => char.charCodeAt(0) & 255);
 const utf16 = text => '<FEFF' + [...text].map(char => char.codePointAt(0) > 0xffff ? [...char].map(unit => unit.charCodeAt(0).toString(16).padStart(4, '0')).join('') : char.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '>';
 
-export async function buildPdf(blocks, {title, meta = {}}) {
+// Maquetación: devuelve las páginas como listas de operaciones PDF (también las usa la vista previa).
+export function layoutPdf(blocks, {title, meta = {}}) {
   const accentHex = meta.accent || '4B2BB5';
   const colors = {...baseColors, heading:rgb(accentHex), head:rgb(accentHex, .88), callout:rgb(accentHex, .93)};
   const pages = [];
@@ -306,6 +307,11 @@ export async function buildPdf(blocks, {title, meta = {}}) {
     drawLine([{font:'F1', text:winAnsi(label), width}], page.width - page.margin - width, page.height - 30, 8.5, colors.muted);
     drawLine([{font:'F1', text:winAnsi(meta.footer || docTitle).slice(0, 70), width:0}], page.margin, page.height - 30, 8.5, colors.muted);
   });
+  return {pages, docTitle, size:{width:page.width, height:page.height}};
+}
+
+export async function buildPdf(blocks, options) {
+  const {pages, docTitle} = layoutPdf(blocks, options);
   // Ensamblado de objetos.
   const objects = [];
   const add = body => { objects.push(body); return objects.length; };

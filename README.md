@@ -95,6 +95,15 @@ La instalación local y Netlify tienen bases de datos independientes. Las cuenta
 - **País y moneda.** `GET /api/pricing` devuelve el precio en todas las monedas compatibles (EUR, USD, GBP, MXN, ARS, COP, CLP, BRL, JPY…) y el país deducido de las cabeceras del proveedor (`CF-IPCountry`, `X-Vercel-IP-Country`, `X-NF-Country`, geolocalización de Netlify…). Si no hay cabecera (Render no siempre la añade), el navegador usa el idioma (`es-MX` → México) y después la zona horaria. El usuario puede cambiar la moneda en el desplegable. La eurozona paga exactamente 20,99 €; en el resto se convierte con tipos de cambio actuales (`open.er-api.com`, caché de 12 horas) y, si no están disponibles, con tipos aproximados incluidos en `public/pricing.js` (se indica «cambio aproximado»). Desactiva la consulta con `ASTRA_FX=off`. Los importes se redondean a una cifra cómoda y los impuestos y el importe final se confirmarán al pagar.
 - **Cookies.** Un aviso de consentimiento (`public/consent.js`) ofrece «Aceptar todas», «Rechazar opcionales» y «Configurar». Solo se usan una cookie necesaria de sesión y almacenamiento local de preferencias (tema, moneda, aviso de cuenta perdida); no hay analítica ni publicidad. Sin consentimiento no se guarda ninguna preferencia, rechazar borra las existentes, la elección caduca a los 12 meses y se puede cambiar desde el enlace «Cookies». El texto es una política técnica de cookies; antes de cobrar conviene revisar con asesoría legal la política de privacidad, las condiciones del servicio y los datos fiscales.
 
+## Visor de documentos
+
+Cada documento que crea la IA tiene una tarjeta con **Ver documento** y **Descargar**; el visor se abre dentro de la web sin descargar nada y también permite descargar el archivo.
+
+- **PDF:** se dibuja página a página en un lienzo con **la misma maquetación** que el archivo descargable (`layoutPdf` en `public/docs/pdf.js`), así que la portada, el índice con números de página, las tablas y los pies son exactamente los del PDF. Funciona en cualquier navegador, también en móvil, y no depende del visor PDF del navegador ni exige cambiar la política de seguridad del sitio.
+- **Word:** hoja continua con portada, índice con enlaces, avisos, tablas y color de acento. Es una vista previa: Word pagina el archivo a su manera.
+- **PowerPoint:** diapositivas 16:9 con portada, contenido, tablas y numeración, con navegación (botones o flechas del teclado).
+- Zoom con los botones o las teclas `+` y `−`, indicador de página, cierre con `Esc` y tema claro u oscuro. Cada tarjeta, incluidas las versiones anteriores de un documento, se puede abrir.
+
 ### Render y otros servidores sin disco (cuentas que desaparecen)
 
 En el plan gratuito de Render el disco es efímero: cada reinicio, redespliegue o suspensión por inactividad borra `astra.sqlite`, y con ella las cuentas y las conversaciones. Por eso había que volver a registrarse. Al arrancar, el servidor lo detecta y lo indica en el registro (`ATENCIÓN: este disco parece efímero`), en `/health` (`"storage":"ephemeral"`) y con un aviso en la pantalla de acceso.

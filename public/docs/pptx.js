@@ -89,14 +89,20 @@ export function slidesFrom(blocks, name) {
   return {deckTitle: deckTitle || (pages.length ? null : name), subtitle, pages: pages.length || deckTitle === null ? pages : []};
 }
 
-export function buildPptx(blocks, {title, meta = {}}) {
-  accent = meta.accent || '4B2BB5';
-  purple = darken(accent);
+// Estructura de la presentación (portada, índice y diapositivas); la comparten el generador y la vista previa.
+export function planDeck(blocks, {title, meta = {}}) {
   const deck = slidesFrom(blocks, meta.title || title);
   if (meta.toc && deck.pages.length > 2) {
     const titles = [...new Set(deck.pages.map(page => page.title.replace(/ \(\d+\)$/, '')))].slice(0, 9);
     deck.pages.unshift({title:'Contenido', items:titles.map((text, index) => ({runs:[{t:(index + 1) + '. ' + text}], level:0, bullet:false})), lines:0});
   }
+  return deck;
+}
+
+export function buildPptx(blocks, {title, meta = {}}) {
+  accent = meta.accent || '4B2BB5';
+  purple = darken(accent);
+  const deck = planDeck(blocks, {title, meta});
   const footer = meta.footer || meta.title || title;
   const slideNumber = (id, number) => '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="Pie"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="' + left + '" y="6400800"/><a:ext cx="' + bodyWidth + '" cy="320040"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" rIns="0" anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="r"/><a:r><a:rPr lang="es-ES" sz="1000"><a:solidFill><a:srgbClr val="8A8A99"/></a:solidFill></a:rPr><a:t>' + esc(footer) + '   ·   </a:t></a:r><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="es-ES" sz="1000"><a:solidFill><a:srgbClr val="8A8A99"/></a:solidFill></a:rPr><a:t>' + number + '</a:t></a:fld></a:p></p:txBody></p:sp>';
   const slides = [];

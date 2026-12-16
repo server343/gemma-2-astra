@@ -157,6 +157,18 @@
 </div></section><div id="thread" aria-live="polite"></div></div>
 <div class="bottom"><p role="alert" id="error" hidden></p><form id="composer"><div id="files"></div><textarea rows="1" aria-label="Mensaje" placeholder="Escribe un mensaje a Astra…"></textarea><div class="form-actions"><button title="Adjuntar archivos" aria-label="Adjuntar archivos" type="button" class="icon" id="attachBtn"><svg><use href="#attach"/></svg></button><button type="button" class="icon voice-mic" id="voiceMic" aria-controls="voicePanel" aria-expanded="false" aria-label="Hablar con Astra" aria-pressed="false" title="Hablar con Astra"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg></button><input id="upload" hidden type="file" multiple accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.log,.html,.htm,.png,.jpeg,.jpg,.webp"><button id="send" aria-label="Enviar mensaje" title="Enviar mensaje"><svg><use href="#up"/></svg></button></div><section id="voicePanel" class="voice-panel" aria-label="Modo de voz" hidden><div class="voice-toolbar" aria-label="Controles de voz"><span id="voiceStatus" role="status" data-state="idle">Inactivo</span><label><input id="voiceContinuous" type="checkbox">Modo continuo</label><label><input id="voiceSound" type="checkbox" checked>Respuesta en voz</label><button id="voiceStop" type="button" disabled>Silenciar voz</button><button id="voiceClose" class="voice-close" type="button" aria-label="Cerrar controles de voz" title="Cerrar modo de voz">×</button></div><p id="voiceTranscript" class="voice-transcript" aria-live="polite" hidden></p><details class="voice-privacy"><summary>Acerca del modo voz</summary><p>El micrófono se activa al pulsarlo. El audio de cada turno se envía a Groq para transcribirlo; Astra no guarda la grabación. La transcripción se guarda en tu chat. La voz se reproduce mediante el servicio del navegador o del sistema. En modo continuo se vuelve a escuchar después de cada respuesta. Pulsa el micrófono para interrumpir. Las cuotas del proveedor se aplican también al audio.</p></details></section></form><small class="note">Astra puede cometer errores. Verifica la información importante. <span aria-hidden="true">·</span> <button type="button" class="link-button" data-open-plans>Planes</button> <span aria-hidden="true">·</span> <button type="button" class="link-button" data-open-cookies>Cookies</button></small></div>
 </main>
+<dialog id="docViewer" aria-labelledby="viewerTitle">
+<div class="viewer-bar">
+<div class="viewer-title"><b id="viewerTitle">Documento</b><small id="viewerMeta"></small></div>
+<div class="viewer-tools" role="group" aria-label="Controles del visor">
+<span class="viewer-zoom" id="viewerZoomGroup"><button type="button" id="viewerZoomOut" aria-label="Reducir">−</button><output id="viewerZoomValue">100%</output><button type="button" id="viewerZoomIn" aria-label="Ampliar">+</button></span>
+<span class="viewer-pager" id="viewerPager" hidden><button type="button" id="viewerPrev" aria-label="Anterior">‹</button><output id="viewerPage">1 / 1</output><button type="button" id="viewerNext" aria-label="Siguiente">›</button></span>
+<button type="button" id="viewerDownload" class="viewer-download">Descargar</button>
+<button type="button" id="viewerClose" aria-label="Cerrar visor">×</button>
+</div></div>
+<div id="viewerBody" tabindex="0"></div>
+<p id="viewerNote"></p>
+</dialog>
 <dialog id="plansDialog" aria-labelledby="plansTitle">
 <div class="plans-head"><span class="plans-eyebrow">PLANES Y PRECIOS</span><button id="plansClose" type="button" aria-label="Cerrar planes">×</button></div>
 <div class="plans-body">

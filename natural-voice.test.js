@@ -237,7 +237,7 @@ test('the speech-to-text request is tuned for Spanish and silence hallucinations
 
 test('Advanced Mode is offered only with an OpenRouter key and can be switched off', () => {
   assert.equal(advancedConfig({}).available, false);
-  assert.deepEqual(advancedConfig({OPENROUTER_API_KEY:'k'}), {available:true, model:'fish-audio/s3-pro:free', voice:'alloy'});
+  assert.deepEqual(advancedConfig({OPENROUTER_API_KEY:'k'}), {available:true, model:'fish-audio/s3-pro:free', voice:''});
   assert.equal(advancedConfig({OPENROUTER_API_KEY:'k', ADVANCED_VOICE:'off'}).available, false);
   assert.equal(advancedConfig({OPENROUTER_API_KEY:'k', ADVANCED_VOICE_MODEL:'otro/modelo:free'}).model, 'otro/modelo:free');
 });
@@ -266,6 +266,9 @@ test('Advanced Mode: a speech model reads the exact text and a chat model is onl
   assert.equal(first.verified, 'tts');
   assert.equal(calls[0].url, 'https://openrouter.ai/api/v1/audio/speech');
   assert.deepEqual([calls[0].body.model, calls[0].body.input], ['tts/uno:free', 'Hola, esto es una prueba.']);
+  assert.ok(!('voice' in calls[0].body) && !('speed' in calls[0].body) && !('instructions' in calls[0].body), 'sin voz ni instrucciones inventadas: solo el texto');
+  await synthesizeAdvanced({text:'Con velocidad', speed:1.1}, signal, speechOk, {...advancedEnv, ADVANCED_VOICE_MODEL:'tts/uno:free', ADVANCED_VOICE_NAME:'es_voz'});
+  assert.deepEqual([calls[1].body.voice, calls[1].body.speed], ['es_voz', 1.1]);
   assert.equal(calls[0].headers.Authorization, 'Bearer or-key');
 
   // 2) Modelo conversacional con voz: instrucción estricta, texto entre etiquetas, y audio + transcripción.

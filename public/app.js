@@ -13,6 +13,8 @@ const historyKey = 'astra-conversations-v1';
 let chats = [];
 let user = null;
 let registering = false;
+let astraVersion = '2.1';
+const modelKey = 'astra-model';
 const knownKey = 'astra-known-accounts';
 const readKnown = () => { try { const value = JSON.parse(localStorage.getItem(knownKey) || '{}'); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
 function rememberAccount(email, force = false) {
@@ -603,6 +605,14 @@ function message(role, text, attachments = [], model, web, images = [], webUnava
       badge.textContent = 'Búsqueda web no disponible en este turno';
       name.append(badge);
     }
+    if (context.reflection && ['ok', 'improved'].includes(context.reflection.verdict)) {
+      const badge = document.createElement('small');
+      const improved = context.reflection.verdict === 'improved';
+      badge.className = 'reflection-badge' + (improved ? ' improved' : '');
+      badge.textContent = improved ? '✓ Mejorada tras revisarla' : '✓ Revisada';
+      badge.title = improved ? 'Gemma 3.0 Astra detectó y corrigió: ' + (context.reflection.issues || []).join(' · ') : 'Gemma 3.0 Astra comprobó que la respuesta encaja con lo que pediste.';
+      name.append(badge);
+    }
     el.append(name);
     const body = document.createElement('div');
     body.className = 'answer-body';
@@ -691,20 +701,22 @@ function render() {
     chat.messages.forEach((item, index) => {
       if (item.auto) autoMessage(item);
       else if (item.attachments) message(item.role, item.prompt, item.attachments);
-      else message(item.role, contentText(item.content), [], item.model, item.web, item.images, item.webUnavailable, item.role === 'assistant' ? resolved[index] : null, {latest, live:false});
+      else message(item.role, contentText(item.content), [], item.model, item.web, item.images, item.webUnavailable, item.role === 'assistant' ? resolved[index] : null, {latest, live:false, reflection:item.reflection});
     });
     if (partial.get(activeId)) {
       const live = resolveDocuments([...chat.messages, {role:'assistant', content:partial.get(activeId)}], {partialLast:true}).at(-1);
       message('assistant', partial.get(activeId), [], undefined, undefined, [], false, live, {latest, live:true});
     }
-    if (pending.has(activeId) && (!partial.get(activeId) || responseState.get(activeId)==='searching')) {
-      const searching = responseState.get(activeId)==='searching';
+    if (pending.has(activeId) && (!partial.get(activeId) || ['searching','reflecting','improving'].includes(responseState.get(activeId)))) {
+      const stage = responseState.get(activeId);
+      const searching = stage==='searching';
       const indicator = document.createElement('div');
-      indicator.className = 'astra-progress' + (searching ? ' searching' : '');
+      indicator.className = 'astra-progress' + (searching ? ' searching' : stage ? ' ' + stage : '');
       indicator.setAttribute('role','status');
-      indicator.setAttribute('aria-label',searching?'Buscando en internet':'Astra está pensando');
+      const labels = {searching:'Consultando fuentes web', reflecting:'Revisando mi respuesta…', improving:'Mejorando la respuesta…'};
+      indicator.setAttribute('aria-label',labels[stage] || 'Astra está pensando');
       indicator.innerHTML = '<span class="progress-orbit" aria-hidden="true"><i></i><i></i><i></i></span><span class="progress-label"></span><span class="progress-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
-      indicator.querySelector('.progress-label').textContent = searching ? 'Consultando fuentes web' : 'Astra está pensando';
+      indicator.querySelector('.progress-label').textContent = labels[stage] || (astraVersion === '3.0' ? 'Gemma 3.0 Astra está pensando' : 'Astra está pensando');
       list.append(indicator);
     }
   }
@@ -744,6 +756,31 @@ function select(id) {
 document.querySelectorAll('.side-toggle').forEach(button => {
   button.onclick = () => document.body.classList.toggle(matchMedia('(max-width:760px)').matches ? 'mobile-side' : 'hidden-side');
 });
+// ---- Selector de modelo: Gemma 2.1 Astra o Gemma 3.0 Astra (pensamiento reflexivo) ----
+function setVersion(version, save = true) {
+  astraVersion = version === '3.0' ? '3.0' : '2.1';
+  $('#modelName').textContent = astraVersion === '3.0' ? 'Gemma 3.0 Astra' : 'Gemma 2.1 Astra';
+  for (const option of document.querySelectorAll('#modelMenu [data-model]')) option.setAttribute('aria-selected', String(option.dataset.model === astraVersion));
+  if (save) window.astraConsent?.store(modelKey, astraVersion);
+}
+function toggleModelMenu(open) {
+  const menu = $('#modelMenu');
+  menu.hidden = !open;
+  $('#modelPick').setAttribute('aria-expanded', String(open));
+  if (open) menu.querySelector('[aria-selected=true]')?.focus();
+}
+$('#modelPick').onclick = () => toggleModelMenu($('#modelMenu').hidden);
+for (const option of document.querySelectorAll('#modelMenu [data-model]')) option.onclick = () => { setVersion(option.dataset.model); toggleModelMenu(false); $('#modelPick').focus(); };
+document.addEventListener('click', event => { if (!event.target.closest('.model-picker')) toggleModelMenu(false); });
+$('#modelMenu').addEventListener('keydown', event => {
+  const options = [...document.querySelectorAll('#modelMenu [data-model]')];
+  const at = options.indexOf(document.activeElement);
+  if (event.key === 'Escape') { toggleModelMenu(false); $('#modelPick').focus(); }
+  else if (event.key === 'ArrowDown') { event.preventDefault(); options[(at + 1) % options.length].focus(); }
+  else if (event.key === 'ArrowUp') { event.preventDefault(); options[(at - 1 + options.length) % options.length].focus(); }
+});
+try { const saved = window.astraConsent?.allows('preferences') ? localStorage.getItem(modelKey) : null; if (saved) setVersion(saved, false); } catch {}
+document.addEventListener('astra-consent-change', () => { window.astraConsent?.store(modelKey, astraVersion); });
 $('#aboutOpen').onclick = () => {
   document.body.classList.remove('mobile-side');
   $('#aboutDialog').showModal();
@@ -801,11 +838,11 @@ async function filePart(file) {
 }
 // Pide la respuesta al modelo con el historial compactado (solo la versión vigente de cada documento,
 // adjuntos antiguos resumidos) y la añade a la conversación.
-async function answerTurn(chat, controller, voiceToken = null, voiceMode = false) {
+async function answerTurn(chat, controller, voiceToken = null, voiceMode = false, reflect = false) {
   const id = chat.id;
   const response = await apiRequest('/api/chat', {
     method:'POST', signal:controller.signal, headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({stream:true, ...(voiceMode && {voice:true}), messages:compactForModel(chat.messages)})
+    body:JSON.stringify({stream:true, ...(voiceMode && {voice:true}), ...(reflect && !voiceMode && {reflect:true}), messages:compactForModel(chat.messages)})
   });
   let frame = null;
   const result = await receiveChat(response,delta=>{
@@ -820,7 +857,7 @@ async function answerTurn(chat, controller, voiceToken = null, voiceMode = false
   if (!response.ok || typeof result.text !== 'string') throw new Error(typeof result.error === 'string' ? result.error : 'No se pudo obtener una respuesta.');
   if (controller.signal.aborted) throw new DOMException('Cancelado', 'AbortError');
   partial.delete(id);
-  chat.messages.push({role:'assistant', content:result.text, model:result.model, web:result.web, images:result.images, webUnavailable:result.webUnavailable});
+  chat.messages.push({role:'assistant', content:result.text, model:result.model, web:result.web, images:result.images, webUnavailable:result.webUnavailable, ...(result.reflection && {reflection:result.reflection})});
   await saveChat(chat);
   return result;
 }
@@ -898,7 +935,7 @@ async function submitMessage(event, voiceTurn = false) {
     if (activeId === id) render();
     await saveChat(chat);
     controller.signal.throwIfAborted();
-    await answerTurn(chat, controller, voiceToken, voiceTurn);
+    await answerTurn(chat, controller, voiceToken, voiceTurn, astraVersion === '3.0');
     await autoReview(chat, controller);
     if(activeId===id)voice.finish(voiceToken);
   } catch (error) {

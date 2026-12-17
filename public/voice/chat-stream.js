@@ -10,7 +10,7 @@ export async function receiveChat(response, onDelta, signal, onStatus = ()=>{}) 
     if(!line.trim())return;
     const event=JSON.parse(line);
     if(event.type==='error')throw new Error(event.error);
-    if(event.type==='status' && event.state==='searching')onStatus(event.state);
+    if(event.type==='status' && typeof event.state==='string')onStatus(event.state);
     if(event.type==='delta' && typeof event.text==='string')onDelta(event.text);
     if(event.type==='done')result=event;
   };

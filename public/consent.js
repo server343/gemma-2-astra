@@ -2,7 +2,7 @@
 (() => {
   const key = 'astra-consent';
   const version = 1;
-  const optional = ['astra-theme', 'astra-currency', 'astra-known-accounts', 'astra-voice'];
+  const optional = ['astra-theme', 'astra-currency', 'astra-known-accounts', 'astra-voice', 'astra-model'];
   const yearMs = 365 * 86400_000;
   const read = () => {
     try {

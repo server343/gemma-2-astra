@@ -13,9 +13,11 @@ import { createApi } from './netlify/lib/api.js';
 import { kvFromEnvironment } from './kv-store.js';
 import { storageStatus, databaseCreatedAt, startedAt } from './accounts.js';
 import { limitsFor } from './plans.js';
+import { withReflection } from './reflection.js';
 
 const publicRoot = fileURLToPath(new URL('./public/', import.meta.url));
 const complete = createRouter();
+const reflective = withReflection(complete);
 const remoteStore = kvFromEnvironment();
 const remoteApi = remoteStore && createApi({getStore:() => remoteStore, complete});
 // Convierte la petición de Node en una Request estándar y devuelve la Response al cliente.
@@ -90,14 +92,16 @@ async function chat(req, res, user) {
   const controller = new AbortController();
   res.on('close', () => controller.abort());
   const timer = setTimeout(() => controller.abort(), 120_000);
+  // Gemma 3.0 Astra (reflect:true): borrador, revisión y mejora con los mismos modelos.
+  const runner = payload.reflect === true ? reflective : complete;
   try {
     if (payload.stream === true) {
       res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});
       res.flushHeaders();
-      await pipeline(Readable.fromWeb(chatStream(complete,messages,controller.signal,120_000,{voice:payload.voice === true})),res);
+      await pipeline(Readable.fromWeb(chatStream(runner,messages,controller.signal,120_000,{voice:payload.voice === true})),res);
       return;
     }
-    json(res, 200, await complete(messages, controller.signal, true, undefined, {voice:payload.voice === true}));
+    json(res, 200, await runner(messages, controller.signal, true, undefined, {voice:payload.voice === true}));
   } catch (error) {
     if (error.status) throw error;
     throw problem(503, controller.signal.aborted ? 'Se ha agotado el tiempo de espera.' : 'Los modelos no han podido responder ahora mismo. Inténtalo de nuevo en unos segundos.');

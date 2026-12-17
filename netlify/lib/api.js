@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { securityHeaders } from '../../deployment.js';
 import { chatStream } from '../../completion-stream.js';
 import { transcribeAudio, synthesizeSpeech, synthesizeAdvanced, voiceConfig, advancedConfig } from '../../speech.js';
+import { withReflection } from '../../reflection.js';
 import { planFor, limitsFor, countryFromRequest, createRatesLoader, pricingResponse } from '../../plans.js';
 
 const derive = promisify(scrypt);
@@ -74,6 +75,7 @@ async function limit(store, identity, maximum, now) {
 }
 
 export function createApi({getStore, complete, origin, now = Date.now, transcribe = transcribeAudio, speak = synthesizeSpeech, speakAdvanced = synthesizeAdvanced, rates = createRatesLoader({now})}) {
+  const reflective = withReflection(complete);
   return async (request, context = {}) => {
     const responseHeaders = headers();
     const send = (status, data) => new Response(JSON.stringify(data),{status,headers:responseHeaders});
@@ -138,13 +140,14 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
         if (!validMessages(data.messages) || !data.messages.length || data.messages.at(-1).role !== 'user') throw error(400,'Revisa el formato de los mensajes.');
         const sentFiles = Array.isArray(data.messages.at(-1).content) ? data.messages.at(-1).content.length - 1 : 0;
         if (sentFiles > limits.filesPerMessage) throw error(403,'Tu plan permite hasta ' + limits.filesPerMessage + ' archivos por mensaje.' + (user.plan === 'free' ? ' Con PRO puedes adjuntar hasta ' + proFiles() + '.' : ''));
-        const signal = AbortSignal.any([request.signal,AbortSignal.timeout(50_000)]);
+        const runner = data.reflect === true ? reflective : complete;
+        const signal = AbortSignal.any([request.signal,AbortSignal.timeout(data.reflect === true ? 90_000 : 50_000)]);
         if (data.stream === true) {
           responseHeaders.set('Content-Type','application/x-ndjson; charset=utf-8');
           responseHeaders.set('X-Accel-Buffering','no');
-          return new Response(chatStream(complete,data.messages.map(({role,content})=>({role,content})),signal,50_000,{voice:data.voice === true}),{headers:responseHeaders});
+          return new Response(chatStream(runner,data.messages.map(({role,content})=>({role,content})),signal,data.reflect === true ? 90_000 : 50_000,{voice:data.voice === true}),{headers:responseHeaders});
         }
-        return send(200,await complete(data.messages.map(({role,content})=>({role,content})),signal,true,undefined,{voice:data.voice === true}));
+        return send(200,await runner(data.messages.map(({role,content})=>({role,content})),signal,true,undefined,{voice:data.voice === true}));
       }
       const prefix = 'chats/' + user.id + '/';
       if (path === '/api/conversations' && request.method === 'GET') {

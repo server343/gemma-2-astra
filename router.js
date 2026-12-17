@@ -1,5 +1,6 @@
 import { readCompletion } from './completion-stream.js';
 
+const identity30 = 'Eres Gemma 3.0 Astra, la versión con pensamiento reflexivo de Gemma 2.1 Astra: antes de responder compruebas que tu respuesta encaja con lo que se te ha pedido. Fuiste creada por la empresa Gemma AI (desarrolladores: Pol Valero García e Iván Armengol Roca). Menciónalo solo si es relevante.';
 const astraIdentity = 'Eres Gemma 2.1 Astra, versión mejorada de Gemma 2.0 Astra, creada por la empresa Gemma AI (desarrolladores: Pol Valero García e Iván Armengol Roca). Menciónalo solo si es relevante.';
 
 // Mensaje de sistema modular: las partes largas solo se envían cuando la conversación las necesita (ahorro de tokens).
@@ -53,8 +54,8 @@ export function needsDocumentGuide(messages) {
   const last = typeof user?.content === 'string' ? user.content : user?.content?.find(part => part.type === 'text')?.text || '';
   return documentWords.test(last.slice(0, 1500)) || messages.some(message => message.role === 'assistant' && /astra-(file|edit)|\[Archivo «/.test(messageText(message)));
 }
-export function systemPrompt(messages, {webSearch = false, search = true, attachments = true, voice = false} = {}) {
-  const parts = [astraIdentity, coreGuide];
+export function systemPrompt(messages, {webSearch = false, search = true, attachments = true, voice = false, version = '2.1'} = {}) {
+  const parts = [version === '3.0' ? identity30 : astraIdentity, coreGuide];
   if (voice) parts.push(voiceGuide);
   if (attachments && messages.some(message => Array.isArray(message.content))) parts.push(attachmentGuide);
   if (needsDocumentGuide(messages)) parts.push(documentGuide);
@@ -108,8 +109,8 @@ function createOpenRouter(request = fetch, now = Date.now) {
     const vision = parts.some(p => p.type === 'image_url');
     const body = {
       ...(webSearch && { tools: [{ type: 'openrouter:web_search' }] }),
-      temperature: options.voice ? 0.6 : 0.4,
-      messages: [{ role: 'system', content: systemPrompt(messages, { webSearch, voice:options.voice }) }, ...messages],
+      temperature: options.temperature ?? (options.voice ? 0.6 : 0.4),
+      messages: [{ role: 'system', content: options.system ?? systemPrompt(messages, { webSearch, voice:options.voice, version:options.version }) }, ...messages],
       ...(parts.some(p => p.type === 'file') && { plugins: [{ id: 'file-parser', pdf: { engine: 'pdf-text' } }] })
     };
     let quota = false, transient = null;
@@ -198,7 +199,7 @@ export function createRouter(request = fetch, now = Date.now) {
     if ((!process.env.NVIDIA_API_KEY && !process.env.GROQ_API_KEY) || parts.some(part => part.type === 'image_url' || part.type === 'file')) {
       throw openrouterError || failure(503, 'No hay un proveedor configurado compatible con estos archivos.');
     }
-    const system = systemPrompt(messages, { search:false, attachments:false, voice:options.voice }) + ' Sin acceso a búsqueda web: si hace falta información actual, explica que no puedes verificarla.';
+    const system = options.system ?? (systemPrompt(messages, { search:false, attachments:false, voice:options.voice, version:options.version }) + ' Sin acceso a búsqueda web: si hace falta información actual, explica que no puedes verificarla.');
     let quota = false;
     let networkError = false;
     let credentialError = false;
@@ -210,7 +211,7 @@ export function createRouter(request = fetch, now = Date.now) {
         response = await providerRequest(request, 'https://integrate.api.nvidia.com/v1/chat/completions', {
           method:'POST', signal,
           headers:{Authorization:'Bearer ' + process.env.NVIDIA_API_KEY, 'Content-Type':'application/json'},
-          body:JSON.stringify({model, temperature:options.voice ? 0.6 : 0.4, stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
+          body:JSON.stringify({model, temperature:options.temperature ?? (options.voice ? 0.6 : 0.4), stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
             role:message.role, content:typeof message.content === 'string' ? message.content : message.content.map(part => part.text).join('\n\n')
           }))]})
         }, 'NVIDIA',Boolean(onDelta));
@@ -244,7 +245,7 @@ export function createRouter(request = fetch, now = Date.now) {
           const response = await providerRequest(request, 'https://api.groq.com/openai/v1/chat/completions', {
             method:'POST', signal,
             headers:{Authorization:'Bearer ' + process.env.GROQ_API_KEY, 'Content-Type':'application/json'},
-            body:JSON.stringify({model, temperature:options.voice ? 0.6 : 0.4, stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
+            body:JSON.stringify({model, temperature:options.temperature ?? (options.voice ? 0.6 : 0.4), stream:Boolean(onDelta), messages:[{role:'system',content:system}, ...messages.map(message => ({
               role:message.role, content:typeof message.content === 'string' ? message.content : message.content.map(part => part.text).join('\n\n')
             }))]})
           }, 'Groq',Boolean(onDelta));

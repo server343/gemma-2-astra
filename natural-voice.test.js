@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { synthesizeSpeech, synthesizeAdvanced, advancedConfig, readsVerbatim, voiceConfig } from './speech.js';
+import { synthesizeSpeech, synthesizeAdvanced, advancedConfig, readsVerbatim, voiceConfig, resetServerVoice, serverVoiceModels } from './speech.js';
 import { createRouter, systemPrompt } from './router.js';
 import { createApi } from './netlify/lib/api.js';
 import { spokenText } from './public/voice/tts.js';
@@ -363,4 +363,47 @@ test('the speak endpoint routes Advanced Mode requests to the OpenRouter reader 
   assert.equal((await call('speak', 'POST', {text:'Hola'}, cookie)).status, 200);
   assert.deepEqual(used, ['advanced:Hola', 'normal']);
   delete process.env.OPENROUTER_API_KEY;
+});
+
+test('without a paid provider the server voice (OpenRouter) is the default, so Astra sounds the same in every browser', async () => {
+  const signal = new AbortController().signal;
+  const env = {OPENROUTER_API_KEY:'or-key'};
+  assert.deepEqual(voiceConfig(env), {neural:true, provider:'openrouter', voices:[{id:'astra', name:'Voz de Astra'}]});
+  assert.equal(voiceConfig({...env, ASTRA_SERVER_VOICE:'off'}).neural, false);
+  assert.equal(voiceConfig({...env, ADVANCED_VOICE:'off'}).neural, true, 'el Modo Avanzado y la voz del servidor son ajustes independientes');
+  assert.equal(voiceConfig({...env, TTS_API_KEY:'k'}).provider, 'openai', 'un proveedor de pago tiene prioridad');
+  assert.deepEqual(serverVoiceModels({ADVANCED_VOICE_MODEL:'mi/modelo'}).slice(0, 2), ['mi/modelo', 'fish-audio/s3-pro:free']);
+
+  resetServerVoice();
+  const calls = [];
+  const ok = async (url, options) => { calls.push({url, body:JSON.parse(options.body), auth:options.headers.Authorization}); return new Response(mp3(), {status:200, headers:{'content-type':'audio/mpeg'}}); };
+  const first = await synthesizeSpeech({text:'Hola, ¿qué tal?', voice:'inventada', speed:5}, signal, ok, env);
+  assert.deepEqual([first.type, first.audio.length], ['audio/mpeg', 400]);
+  assert.deepEqual([calls[0].url, calls[0].body.model, calls[0].body.input, calls[0].body.speed, calls[0].auth], ['https://openrouter.ai/api/v1/audio/speech', 'fish-audio/s3-pro:free', 'Hola, ¿qué tal?', 1.2, 'Bearer or-key']);
+  // La misma frase no vuelve a pedirse al proveedor (caché): menos latencia y menos cuota.
+  const again = await synthesizeSpeech({text:'Hola, ¿qué tal?', speed:5}, signal, ok, env);
+  assert.equal(again.cached, true);
+  assert.equal(calls.length, 1);
+  await synthesizeSpeech({text:'Otra frase distinta.'}, signal, ok, env);
+  assert.equal(calls.length, 2);
+});
+
+test('the server voice falls over to the next model when one is rate-limited or down, and only then reports the error', async () => {
+  const signal = new AbortController().signal;
+  const env = {OPENROUTER_API_KEY:'or-key'};
+  resetServerVoice();
+  const used = [];
+  const flaky = async (url, options) => { const model = JSON.parse(options.body).model; used.push(model); return model === 'fish-audio/s3-pro:free' ? new Response('', {status:429}) : new Response(mp3(), {status:200, headers:{'content-type':'audio/mpeg'}}); };
+  const result = await synthesizeSpeech({text:'Primera frase de prueba.'}, signal, flaky, env);
+  assert.equal(result.audio.length, 400);
+  assert.deepEqual(used, ['fish-audio/s3-pro:free', 'fish-audio/s2.1-pro-free:free']);
+  await synthesizeSpeech({text:'Segunda frase de prueba.'}, signal, flaky, env);
+  assert.deepEqual(used.slice(2), ['fish-audio/s2.1-pro-free:free'], 'el modelo limitado se aparta un rato en vez de reintentarlo cada frase');
+  resetServerVoice();
+  await assert.rejects(() => synthesizeSpeech({text:'Todo limitado.'}, signal, async () => new Response('', {status:429}), env), {status:429});
+  resetServerVoice();
+  await assert.rejects(() => synthesizeSpeech({text:'Todo caído.'}, signal, async () => { throw new Error('red'); }, env), {status:503});
+  resetServerVoice();
+  await assert.rejects(() => synthesizeSpeech({text:'Audio corrupto.'}, signal, async () => new Response(new Uint8Array(10)), env), {status:503});
+  resetServerVoice();
 });

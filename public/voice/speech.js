@@ -23,7 +23,7 @@ export class Speech {
       if (config.neural && config.voices?.length) {
         this.neural = new NeuralSpeechQueue({
           request:this.request, engine:this.engine, ...this.callbacks,
-          onFallback:payload => this.fallback(payload, 'La voz natural no está disponible ahora mismo; uso la voz del navegador.', 'neural')
+          onFallback:payload => this.fallback(payload, 'La voz de Astra no está disponible ahora mismo; uso la voz del navegador, que puede sonar distinta.', 'neural')
         });
         this.neural.voice = config.voices[0].id;
       }
@@ -38,7 +38,7 @@ export class Speech {
   }
   // El resto de la respuesta pasa al siguiente motor disponible.
   fallback({texts, closed}, notice, from) {
-    if (from === 'advanced') this.advancedDownUntil = Date.now() + 60_000; else this.downUntil = Date.now() + 60_000;
+    if (from === 'advanced') this.advancedDownUntil = Date.now() + 60_000; else this.downUntil = Date.now() + 20_000; // la voz de Astra se reintenta pronto: es la misma en todos los navegadores
     const next = this.neuralUsable ? this.neural : this.native;
     next.begin();
     for (const text of texts) next.push(text + ' ');

@@ -142,11 +142,11 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
         const sentFiles = Array.isArray(data.messages.at(-1).content) ? data.messages.at(-1).content.length - 1 : 0;
         if (sentFiles > limits.filesPerMessage) throw error(403,'Tu plan permite hasta ' + limits.filesPerMessage + ' archivos por mensaje.' + (user.plan === 'free' ? ' Con PRO puedes adjuntar hasta ' + proFiles() + '.' : ''));
         const runner = data.reflect === true ? reflective : complete;
-        const signal = AbortSignal.any([request.signal,AbortSignal.timeout(data.reflect === true ? 90_000 : 50_000)]);
+        const signal = AbortSignal.any([request.signal,AbortSignal.timeout(15 * 60_000)]);
         if (data.stream === true) {
           responseHeaders.set('Content-Type','application/x-ndjson; charset=utf-8');
           responseHeaders.set('X-Accel-Buffering','no');
-          return new Response(chatStream(runner,data.messages.map(({role,content})=>({role,content})),signal,data.reflect === true ? 90_000 : 50_000,{voice:data.voice === true,depth:depthOf(data)}),{headers:responseHeaders});
+          return new Response(chatStream(runner,data.messages.map(({role,content})=>({role,content})),signal,15 * 60_000,{voice:data.voice === true,depth:depthOf(data)}),{headers:responseHeaders});
         }
         return send(200,await runner(data.messages.map(({role,content})=>({role,content})),signal,true,undefined,{voice:data.voice === true,depth:depthOf(data)}));
       }

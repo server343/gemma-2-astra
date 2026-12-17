@@ -92,14 +92,14 @@ async function chat(req, res, user) {
   if (!process.env.OPENROUTER_API_KEY && !process.env.NVIDIA_API_KEY && !process.env.GROQ_API_KEY) throw problem(503, 'Configura una clave API en el servidor.');
   const controller = new AbortController();
   res.on('close', () => controller.abort());
-  const timer = setTimeout(() => controller.abort(), 120_000);
+  const timer = setTimeout(() => controller.abort(), 20 * 60_000); // solo evita procesos colgados: no limita el tiempo de pensar
   // Gemma 3.0 Astra (reflect:true): borrador, revisión y mejora con los mismos modelos.
   const runner = payload.reflect === true ? reflective : complete;
   try {
     if (payload.stream === true) {
       res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});
       res.flushHeaders();
-      await pipeline(Readable.fromWeb(chatStream(runner,messages,controller.signal,120_000,{voice:payload.voice === true, depth:depthOf(payload)})),res);
+      await pipeline(Readable.fromWeb(chatStream(runner,messages,controller.signal,20 * 60_000,{voice:payload.voice === true, depth:depthOf(payload)})),res);
       return;
     }
     json(res, 200, await runner(messages, controller.signal, true, undefined, {voice:payload.voice === true, depth:depthOf(payload)}));

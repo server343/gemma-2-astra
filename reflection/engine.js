@@ -17,6 +17,9 @@ export function withReflection(complete, {now = Date.now, budgetMs = 45_000, max
     const stages = [];
     const timed = async (name, work) => { const begin = now(); try { return await work(); } finally { stages.push({name, ms:now() - begin}); } };
     const elapsed = () => now() - started;
+    // El presupuesto solo cuenta la revisión: el borrador (pensar y escribir, p. ej. un documento largo) no tiene límite de tiempo.
+    let reviewFrom = started;
+    const spent = () => now() - reviewFrom;
     const analysis = analyzeRequest(messages, {depth:options.depth});
     let depth = analysis.depth;
     const trace = base => ({depth, intent:analysis.intent, ms:elapsed(), stages, ...base});
@@ -34,6 +37,7 @@ export function withReflection(complete, {now = Date.now, budgetMs = 45_000, max
       if (onDelta) for (let index = 0; index < result.text.length; index += 48) { signal.throwIfAborted(); onDelta(result.text.slice(index, index + 48)); if (result.text.length > 400) await pause(6); }
       return {...draft, ...result, web:draft.web ?? result.web, reflection};
     };
+    reviewFrom = now();
     // Una petición corta puede dar una respuesta larga: entonces también merece la revisión con IA.
     if (depth === 'light' && (draft.text.length >= 350 || analysis.attachments)) depth = 'standard';
     if (isDocument(draft.text)) return deliver(trace({verdict:'direct'})); // los documentos ya tienen su propia revisión
@@ -48,9 +52,9 @@ export function withReflection(complete, {now = Date.now, budgetMs = 45_000, max
 
       // 2) Revisor con IA (solo si la verificación automática no encontró ya un fallo claro y hay presupuesto).
       const reviewerOpen = breaker.openUntil <= now();
-      if (!errors.length && depth !== 'light' && reviewerOpen && elapsed() < budgetMs) {
+      if (!errors.length && depth !== 'light' && reviewerOpen && spent() < budgetMs) {
         let solver;
-        if (depth === 'deep' && (analysis.intent === 'math' || analysis.needsMath) && elapsed() < budgetMs * 0.6) {
+        if (depth === 'deep' && (analysis.intent === 'math' || analysis.needsMath) && spent() < budgetMs * 0.6) {
           try { solver = solverAnswer((await timed('cálculo independiente', () => complete(messages, signal, false, undefined, {version:'3.0', system:solverSystem, temperature:0.1}))).text); } catch (error) { if (signal.aborted) throw error; }
         }
         try {
@@ -70,7 +74,7 @@ export function withReflection(complete, {now = Date.now, budgetMs = 45_000, max
       // 3) Rondas de mejora: cada candidato se re-verifica; solo se entrega si no empeora el borrador.
       let best = {result:draft, text:draft.text, findings:first.findings, value:candidateScore(first.findings), improved:false};
       let pending = issues.slice(), rounds = 0, current = draft.text, latestChecks = first.checks;
-      while (rounds < maxRounds && pending.length && elapsed() < budgetMs + 15_000) {
+      while (rounds < maxRounds && pending.length && spent() < budgetMs + 15_000) {
         rounds++;
         onDelta?.status?.('improving');
         const improved = await timed('mejora ' + rounds, () => complete([...messages, {role:'assistant', content:current}, {role:'user', content:improvementPrompt(pending)}], signal, false, collector, {version:'3.0', brief:briefFor(analysis)}));

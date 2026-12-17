@@ -183,13 +183,20 @@ test('deep reviews of calculations get an independent solution that the reviewer
   assert.match(calls[2].messages[0].content, /RESULTADO INDEPENDIENTE[\s\S]*333,96/);
 });
 
-test('the review time budget skips the AI reviewer but still verifies automatically', async () => {
+test('the draft has no time limit; only the review stage has a budget', async () => {
   let clock = 0;
-  const {complete, calls} = fakeComplete([{text:draftText}]);
-  const wrapped = async (...args) => { const result = await complete(...args); clock += 60_000; return result; };
-  const result = await withReflection(wrapped, {now:() => clock, budgetMs:45_000})(longRequest, signal(), false, collect().onDelta);
-  assert.equal(calls.length, 1);
-  assert.equal(result.reflection.verdict, 'unchecked');
+  const slowDraft = fakeComplete([{text:draftText}, {text:okReview}]);
+  const wrapped = async (...args) => { const result = await slowDraft.complete(...args); if (!args[4]?.system) clock += 10 * 60_000; return result; };
+  const slow = await withReflection(wrapped, {now:() => clock, budgetMs:45_000})(longRequest, signal(), false, collect().onDelta);
+  assert.equal(slow.reflection.verdict, 'ok', 'un borrador de 10 minutos se revisa igualmente');
+  assert.equal(slowDraft.calls.length, 2);
+  // Si la propia revisión consume el presupuesto, no se encadenan más llamadas.
+  clock = 0;
+  const review = fakeComplete([{text:draftText}, {text:'{"puntuacion":3,"problemas":[{"gravedad":"alta","texto":"x"}]}'}, {text:'mejorada'}]);
+  const slowReview = async (...args) => { const result = await review.complete(...args); if (args[4]?.system) clock += 120_000; return result; };
+  const result = await withReflection(slowReview, {now:() => clock, budgetMs:45_000})(longRequest, signal(), false, collect().onDelta);
+  assert.equal(review.calls.length, 2);
+  assert.equal(result.text, draftText);
 });
 
 test('parseReview understands the new and the legacy reviewer formats and rejects nonsense', () => {

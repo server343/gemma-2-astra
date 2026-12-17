@@ -27,12 +27,37 @@ test('streams UTF-8 fragments and final citations without buffering the full ans
   assert.equal(result.choices[0].message.content,'¡Hola! ¿Qué tal?');
   assert.equal(result.choices[0].message.annotations.length,1);
 });
-test('never retries another provider after partial speech has already been emitted',async()=>{
-  process.env.OPENROUTER_API_KEY='test-only';process.env.GROQ_API_KEY='test-only';
+test('a response cut mid-stream is continued by the same route instead of retrying elsewhere or losing the text',async()=>{
+  process.env.OPENROUTER_API_KEY='test-only';delete process.env.GROQ_API_KEY;delete process.env.NVIDIA_API_KEY;
+  const bodies=[];const deltas=[];
+  const complete=createRouter(async(url,options)=>{bodies.push(JSON.parse(options.body));
+    return bodies.length===1?sse([{choices:[{delta:{content:'Parte uno, '}}]}],true):sse([{choices:[{delta:{content:'parte dos.'}}]},{choices:[{finish_reason:'stop',delta:{}}]}]);});
+  const result=await complete([{role:'user',content:'Hola'}],signal,false,text=>deltas.push(text));
+  assert.equal(result.text,'Parte uno, parte dos.');
+  assert.deepEqual(deltas,['Parte uno, ','parte dos.']);
+  assert.equal(bodies.length,2);
+  assert.equal(bodies[1].model,bodies[0].model,'continúa con el mismo modelo en la primera ruta');
+  const tail=bodies[1].messages.slice(-2);
+  assert.deepEqual([tail[0].role,tail[0].content,tail[1].role],['assistant','Parte uno, ','user']);
+  assert.match(tail[1].content,/Continúa EXACTAMENTE/);
+});
+test('a response that hits the output limit (finish_reason length) is continued until complete, and gives up gracefully',async()=>{
+  process.env.OPENROUTER_API_KEY='test-only';delete process.env.GROQ_API_KEY;delete process.env.NVIDIA_API_KEY;
   let calls=0;
-  const complete=createRouter(async()=>{calls++;return sse([{choices:[{delta:{content:'Parcial'}}]}],true);});
-  await assert.rejects(complete([{role:'user',content:'Hola'}],signal,true,()=>{}),{streamStarted:true});
-  assert.equal(calls,1);
+  const complete=createRouter(async()=>{calls++;return calls<3?sse([{choices:[{delta:{content:'trozo'+calls+' '}}]},{choices:[{finish_reason:'length',delta:{}}]}]):sse([{choices:[{delta:{content:'fin.'}}]},{choices:[{finish_reason:'stop',delta:{}}]}]);});
+  const result=await complete([{role:'user',content:'Hazme un informe'}],signal,false,()=>{});
+  assert.deepEqual([result.text,calls,result.truncated],['trozo1 trozo2 fin.',3,undefined]);
+  // Si las continuaciones fallan, se conserva lo ya escrito en lugar de perderlo.
+  calls=0;
+  const broken=createRouter(async()=>{calls++;if(calls>1)throw new Error('red caída');return sse([{choices:[{delta:{content:'Lo escrito. '}}]}],true);});
+  const partial=await broken([{role:'user',content:'Hola'}],signal,false,()=>{});
+  assert.deepEqual([partial.text,partial.truncated],['Lo escrito. ',true]);
+});
+test('streams have no total time limit but a stalled provider is detected',async()=>{
+  const slow=new Response(new ReadableStream({async start(controller){await new Promise(r=>setTimeout(r,60));controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"hola"}}]}\n\n'));await new Promise(r=>setTimeout(r,60));controller.enqueue(new TextEncoder().encode('data: {"choices":[{"finish_reason":"stop","delta":{}}]}\n\ndata: [DONE]\n\n'));controller.close();}}),{headers:{'Content-Type':'text/event-stream'}});
+  assert.equal((await readCompletion(slow,()=>{},signal,200)).choices[0].message.content,'hola','tarda 120 ms en total con 60 ms de inactividad máxima');
+  const stalled=new Response(new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"a medias"}}]}\n\n'));}}),{headers:{'Content-Type':'text/event-stream'}});
+  await assert.rejects(readCompletion(stalled,()=>{},signal,80),{streamStarted:true,partial:'a medias'});
 });
 test('stream transport preserves fragments, final metadata and explicit errors',async()=>{
   const chunks=[];

@@ -127,6 +127,14 @@ Garantías de ingeniería: el borrador nunca se pierde (cualquier fallo del revi
 
 La respuesta incluye un rastro (`reflection`: veredicto, profundidad, rondas, puntuación, criterios, checklist, comprobaciones, problemas, corregido, tiempos por fase). El chat muestra el estado («Revisando mi respuesta…», «Mejorando la respuesta…») y una insignia (**✓ Revisada**, **✓ Mejorada tras revisarla** o **✓ Revisada con observaciones**) que despliega ese detalle. En el menú del modelo se puede activar la **Revisión profunda**. Las preferencias se recuerdan si aceptas las cookies de preferencias (`astra-model`, `astra-review`).
 
+### Sin límite de tiempo para pensar y sin respuestas cortadas
+
+Astra no impone un tiempo máximo para pensar o escribir (un documento largo puede tardar minutos). El único tiempo de espera es el de la conexión inicial con el proveedor y, una vez empezada la respuesta, un corte si el proveedor lleva 2 minutos sin enviar nada (conexión muerta). Además:
+
+- **Continuación automática** (`withContinuation` en `router.js`): si el modelo agota su espacio de salida (`finish_reason: length`) o la conexión se corta a mitad, se le pide que siga exactamente donde se quedó, sin repetir, hasta 5 veces, y las partes se unen. Si una continuación falla, se entrega lo ya escrito en vez de perderlo.
+- **Latido**: durante el borrador y la revisión no sale texto, así que el servidor envía un `ping` cada 10 s para que ningún proxy cierre la conexión por inactividad.
+- En Gemma 3.0 el presupuesto de tiempo solo cuenta la fase de revisión; el borrador nunca se limita.
+
 ## Documentos complejos (PDF, Word y PowerPoint)
 
 El mismo Markdown genera los tres formatos y el modelo traduce lo que pida el usuario a estas opciones:

@@ -84,15 +84,18 @@ function networkCode(error) {
   return error?.cause?.code || error?.code || error?.name || 'UNKNOWN';
 }
 
+// El tiempo de espera solo cubre la conexión inicial (que el proveedor responda). Una vez empieza la respuesta no hay límite de
+// duración: pensar o escribir un documento largo puede tardar minutos, y cortarlo a mitad lo dejaba incompleto.
 async function providerRequest(request, url, options, provider, streaming = false) {
-  const timeout = AbortSignal.timeout(streaming ? 45_000 : 20_000);
+  const guard = new AbortController();
+  const timer = setTimeout(() => guard.abort(), streaming ? 90_000 : 240_000);
   try {
-    return await request(url, { ...options, signal: AbortSignal.any([options.signal, timeout]) });
+    return await request(url, { ...options, signal: AbortSignal.any([options.signal, guard.signal]) });
   } catch (error) {
     if (options.signal.aborted) throw error;
-    console.warn(`[Astra] ${provider}: conexión fallida (${timeout.aborted ? 'TIMEOUT' : networkCode(error)}).`);
+    console.warn(`[Astra] ${provider}: conexión fallida (${guard.signal.aborted ? 'TIMEOUT' : networkCode(error)}).`);
     throw error;
-  }
+  } finally { clearTimeout(timer); }
 }
 
 function cooldownEnd(header, now) {
@@ -155,7 +158,7 @@ function createOpenRouter(request = fetch, now = Date.now) {
       }
       const text = result?.choices?.[0]?.message?.content;
       if (typeof text !== 'string' || !text.trim()) continue;
-      const answer = { text, model: typeof result.model === 'string' && result.model.trim() ? result.model : route.id };
+      const answer = { text, model: typeof result.model === 'string' && result.model.trim() ? result.model : route.id, ...(result.choices?.[0]?.finish_reason === 'length' && { truncated: true }) };
       if (webSearch) {
         const sources = new Map();
         for (const annotation of result.choices[0].message.annotations || []) {
@@ -184,10 +187,34 @@ const nvidiaTextModels = [
   'mistralai/mistral-large-3-675b-instruct-2512'
 ];
 
+const continuePrompt = 'Tu respuesta anterior se cortó antes de terminar. Continúa EXACTAMENTE desde la última palabra que escribiste: sin repetir nada, sin saludos ni explicaciones, y completa lo que faltaba (si había un bloque de documento abierto, termínalo y ciérralo).';
+
+// Si el modelo se queda sin espacio de salida o la conexión se corta a mitad de la respuesta, se le pide que continúe donde lo
+// dejó y se unen las partes: así los documentos largos llegan completos. Si una continuación falla, se entrega lo ya escrito.
+export async function withContinuation(route, messages, signal, webSearch, onDelta, options = {}, maxRounds = 5) {
+  let text = '', first, rounds = 0;
+  for (;;) {
+    let current;
+    try {
+      current = await route(rounds ? [...messages, {role:'assistant', content:text}, {role:'user', content:continuePrompt}] : messages, signal, rounds ? false : webSearch, onDelta, options);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      const partial = error.streamStarted && typeof error.partial === 'string' ? error.partial : '';
+      if (partial && rounds < maxRounds) { text += partial; first ??= {model:error.model}; rounds++; continue; }
+      if (text || partial) return {...first, text:text + partial, truncated:true};
+      throw error;
+    }
+    text += current.text;
+    first ??= current;
+    if (!current.truncated || rounds >= maxRounds) { const {truncated:_, ...rest} = {...first, ...current, ...(first.web && {web:first.web})}; return {...rest, text, ...(current.truncated && {truncated:true})}; }
+    rounds++;
+  }
+}
+
 export function createRouter(request = fetch, now = Date.now) {
   const openrouter = createOpenRouter(request, now);
   const cooldown = new Map();
-  return async (messages, signal, webSearch = false, onDelta, options = {}) => {
+  const route = async (messages, signal, webSearch = false, onDelta, options = {}) => {
     let openrouterError;
     if (process.env.OPENROUTER_API_KEY) {
       try { return await openrouter(messages, signal, webSearch, onDelta, options); }
@@ -234,7 +261,7 @@ export function createRouter(request = fetch, now = Date.now) {
       if ([401,402,403].includes(code)) { credentialError = true; break; }
       if (!response.ok || result.error) continue;
       const text = result.choices?.[0]?.message?.content;
-      if (typeof text === 'string' && text.trim()) return {text, model:'NVIDIA · ' + (result.model || model), ...(webSearch && {webUnavailable:true})};
+      if (typeof text === 'string' && text.trim()) return {text, model:'NVIDIA · ' + (result.model || model), ...(webSearch && {webUnavailable:true}), ...(result.choices?.[0]?.finish_reason === 'length' && {truncated:true})};
     }
     if (process.env.GROQ_API_KEY) {
       signal.throwIfAborted();
@@ -258,7 +285,7 @@ export function createRouter(request = fetch, now = Date.now) {
             credentialError = true;
           } else if (response.ok && !result.error) {
             const text = result.choices?.[0]?.message?.content;
-            if (typeof text === 'string' && text.trim()) return {text, model:'Groq · ' + (result.model || model), ...(webSearch && {webUnavailable:true})};
+            if (typeof text === 'string' && text.trim()) return {text, model:'Groq · ' + (result.model || model), ...(webSearch && {webUnavailable:true}), ...(result.choices?.[0]?.finish_reason === 'length' && {truncated:true})};
           }
         } catch (error) {
           if (signal.aborted || error.streamStarted) throw error;
@@ -271,4 +298,5 @@ export function createRouter(request = fetch, now = Date.now) {
     if (quota) throw failure(429,'Los modelos disponibles han alcanzado su límite de uso. Inténtalo más tarde.');
     throw openrouterError || failure(503,'No hay modelos disponibles en NVIDIA.');
   };
+  return (messages, signal, webSearch = false, onDelta, options = {}) => withContinuation(route, messages, signal, webSearch, onDelta, options);
 }

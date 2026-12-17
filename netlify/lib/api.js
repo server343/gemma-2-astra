@@ -76,6 +76,7 @@ async function limit(store, identity, maximum, now) {
 
 export function createApi({getStore, complete, origin, now = Date.now, transcribe = transcribeAudio, speak = synthesizeSpeech, speakAdvanced = synthesizeAdvanced, rates = createRatesLoader({now})}) {
   const reflective = withReflection(complete);
+  const depthOf = data => data.reflect === true && data.depth === 'deep' ? 'deep' : undefined;
   return async (request, context = {}) => {
     const responseHeaders = headers();
     const send = (status, data) => new Response(JSON.stringify(data),{status,headers:responseHeaders});
@@ -145,9 +146,9 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
         if (data.stream === true) {
           responseHeaders.set('Content-Type','application/x-ndjson; charset=utf-8');
           responseHeaders.set('X-Accel-Buffering','no');
-          return new Response(chatStream(runner,data.messages.map(({role,content})=>({role,content})),signal,data.reflect === true ? 90_000 : 50_000,{voice:data.voice === true}),{headers:responseHeaders});
+          return new Response(chatStream(runner,data.messages.map(({role,content})=>({role,content})),signal,data.reflect === true ? 90_000 : 50_000,{voice:data.voice === true,depth:depthOf(data)}),{headers:responseHeaders});
         }
-        return send(200,await runner(data.messages.map(({role,content})=>({role,content})),signal,true,undefined,{voice:data.voice === true}));
+        return send(200,await runner(data.messages.map(({role,content})=>({role,content})),signal,true,undefined,{voice:data.voice === true,depth:depthOf(data)}));
       }
       const prefix = 'chats/' + user.id + '/';
       if (path === '/api/conversations' && request.method === 'GET') {

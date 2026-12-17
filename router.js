@@ -54,7 +54,7 @@ export function needsDocumentGuide(messages) {
   const last = typeof user?.content === 'string' ? user.content : user?.content?.find(part => part.type === 'text')?.text || '';
   return documentWords.test(last.slice(0, 1500)) || messages.some(message => message.role === 'assistant' && /astra-(file|edit)|\[Archivo «/.test(messageText(message)));
 }
-export function systemPrompt(messages, {webSearch = false, search = true, attachments = true, voice = false, version = '2.1'} = {}) {
+export function systemPrompt(messages, {webSearch = false, search = true, attachments = true, voice = false, version = '2.1', brief = ''} = {}) {
   const parts = [version === '3.0' ? identity30 : astraIdentity, coreGuide];
   if (voice) parts.push(voiceGuide);
   if (attachments && messages.some(message => Array.isArray(message.content))) parts.push(attachmentGuide);
@@ -62,6 +62,7 @@ export function systemPrompt(messages, {webSearch = false, search = true, attach
   if (search) parts.push(webSearch
     ? 'Busca en internet solo si el usuario lo pide o necesitas información actual o verificar un dato; cita con enlaces Markdown las fuentes junto a cada afirmación y, si no hay respaldo suficiente, dilo.'
     : 'La búsqueda web está desactivada en este turno; no afirmes haber consultado internet.');
+  if (brief) parts.push(brief);
   return parts.join('\n');
 }
 
@@ -110,7 +111,7 @@ function createOpenRouter(request = fetch, now = Date.now) {
     const body = {
       ...(webSearch && { tools: [{ type: 'openrouter:web_search' }] }),
       temperature: options.temperature ?? (options.voice ? 0.6 : 0.4),
-      messages: [{ role: 'system', content: options.system ?? systemPrompt(messages, { webSearch, voice:options.voice, version:options.version }) }, ...messages],
+      messages: [{ role: 'system', content: options.system ?? systemPrompt(messages, { webSearch, voice:options.voice, version:options.version, brief:options.brief }) }, ...messages],
       ...(parts.some(p => p.type === 'file') && { plugins: [{ id: 'file-parser', pdf: { engine: 'pdf-text' } }] })
     };
     let quota = false, transient = null;
@@ -199,7 +200,7 @@ export function createRouter(request = fetch, now = Date.now) {
     if ((!process.env.NVIDIA_API_KEY && !process.env.GROQ_API_KEY) || parts.some(part => part.type === 'image_url' || part.type === 'file')) {
       throw openrouterError || failure(503, 'No hay un proveedor configurado compatible con estos archivos.');
     }
-    const system = options.system ?? (systemPrompt(messages, { search:false, attachments:false, voice:options.voice, version:options.version }) + ' Sin acceso a búsqueda web: si hace falta información actual, explica que no puedes verificarla.');
+    const system = options.system ?? (systemPrompt(messages, { search:false, attachments:false, voice:options.voice, version:options.version, brief:options.brief }) + ' Sin acceso a búsqueda web: si hace falta información actual, explica que no puedes verificarla.');
     let quota = false;
     let networkError = false;
     let credentialError = false;

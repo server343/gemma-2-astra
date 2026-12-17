@@ -17,7 +17,8 @@ import { withReflection } from './reflection.js';
 
 const publicRoot = fileURLToPath(new URL('./public/', import.meta.url));
 const complete = createRouter();
-const reflective = withReflection(complete);
+const reflective = withReflection(complete, {log:message => console.warn('[Astra] ' + message)});
+const depthOf = payload => payload.reflect === true && payload.depth === 'deep' ? 'deep' : undefined; // intensidad de revisión pedida por el usuario
 const remoteStore = kvFromEnvironment();
 const remoteApi = remoteStore && createApi({getStore:() => remoteStore, complete});
 // Convierte la petición de Node en una Request estándar y devuelve la Response al cliente.
@@ -98,10 +99,10 @@ async function chat(req, res, user) {
     if (payload.stream === true) {
       res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});
       res.flushHeaders();
-      await pipeline(Readable.fromWeb(chatStream(runner,messages,controller.signal,120_000,{voice:payload.voice === true})),res);
+      await pipeline(Readable.fromWeb(chatStream(runner,messages,controller.signal,120_000,{voice:payload.voice === true, depth:depthOf(payload)})),res);
       return;
     }
-    json(res, 200, await runner(messages, controller.signal, true, undefined, {voice:payload.voice === true}));
+    json(res, 200, await runner(messages, controller.signal, true, undefined, {voice:payload.voice === true, depth:depthOf(payload)}));
   } catch (error) {
     if (error.status) throw error;
     throw problem(503, controller.signal.aborted ? 'Se ha agotado el tiempo de espera.' : 'Los modelos no han podido responder ahora mismo. Inténtalo de nuevo en unos segundos.');

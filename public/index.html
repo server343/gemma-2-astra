@@ -151,6 +151,7 @@
 <div id="modelMenu" role="listbox" aria-label="Elegir modelo" hidden>
 <button type="button" role="option" data-model="2.1" aria-selected="true"><span><b>Gemma 2.1 Astra</b></span><small>Rápida y equilibrada para el día a día.</small></button>
 <button type="button" role="option" data-model="3.0" aria-selected="false"><span><b>Gemma 3.0 Astra</b><em>Nuevo</em></span><small>Pensamiento reflexivo: revisa su respuesta y la mejora si no encaja con lo que pediste. Tarda algo más.</small></button>
+<label class="review-depth"><input id="reviewDeep" type="checkbox"><span><b>Revisión profunda</b><small>Con Gemma 3.0: recalcula por su cuenta y repasa más a fondo. Tarda más.</small></span></label>
 </div></div><label class="theme-control" for="headerTheme"><span>Tema</span><select id="headerTheme" class="theme-select" aria-label="Tema de apariencia"><option value="system">Sistema</option><option value="light">Claro</option><option value="dark">Oscuro</option></select></label></header>
 <div id="scroller"><section id="welcome"><div class="art" aria-hidden="true"><div class="orbit"></div><div class="orbit two"></div><svg class="hero-star"><use href="#star"/></svg><svg class="sat s1"><use href="#spark"/></svg><svg class="sat s2"><use href="#spark"/></svg><i class="dust d1"></i><i class="dust d2"></i></div><h1>¿Qué tienes en mente?</h1><p class="lead">Pregunta a Astra o adjunta un archivo para analizarlo.</p>
 <div class="cards">
@@ -208,6 +209,7 @@
 <tr><td><code>astra-consent</code></td><td>Almacenamiento local · necesaria</td><td>Recordar tu elección sobre cookies</td><td>12 meses</td></tr>
 <tr><td><code>astra-theme</code></td><td>Almacenamiento local · preferencias</td><td>Recordar el tema claro u oscuro</td><td>Hasta que lo borres</td></tr>
 <tr><td><code>astra-currency</code></td><td>Almacenamiento local · preferencias</td><td>Recordar la moneda elegida para los precios</td><td>Hasta que lo borres</td></tr>
+<tr><td><code>astra-review</code></td><td>Almacenamiento local · preferencias</td><td>Recordar la intensidad de revisión de Gemma 3.0 Astra</td><td>Hasta que lo borres</td></tr>
 <tr><td><code>astra-model</code></td><td>Almacenamiento local · preferencias</td><td>Recordar el modelo elegido (Gemma 2.1 o 3.0 Astra)</td><td>Hasta que lo borres</td></tr>
 <tr><td><code>astra-voice</code></td><td>Almacenamiento local · preferencias</td><td>Recordar la voz, la velocidad y los ajustes del modo voz</td><td>Hasta que lo borres</td></tr>
 <tr><td><code>astra-known-accounts</code></td><td>Almacenamiento local · preferencias</td><td>Avisar si tu cuenta se perdió tras un reinicio del servidor</td><td>Hasta que lo borres</td></tr>

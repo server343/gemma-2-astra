@@ -1717,3 +1717,30 @@ html[data-theme=dark] #modelMenu button[aria-selected=true]::before { color: #c4
 html[data-theme=dark] .reflection-badge { background: #1f3a30; color: #7fd1b2; }
 html[data-theme=dark] .reflection-badge.improved { background: #35294a; color: #c4a6ff; }
 .astra-progress.reflecting .progress-label::after { content: ""; }
+
+/* Gemma 3.0 Astra: detalle de la revisión */
+.reflection-badge { border: 0; font-family: inherit; }
+.reflection-badge:hover, .reflection-badge:focus-visible { filter: brightness(.96); outline: 2px solid #6a3fd655; outline-offset: 1px; }
+.reflection-badge::after { content: "▾"; font-size: 9px; opacity: .7; margin-left: 3px; }
+.reflection-badge[aria-expanded=true]::after { content: "▴"; }
+.reflection-badge.kept { background: #fdf3df; color: #8a5a00; }
+html[data-theme=dark] .reflection-badge.kept { background: #3b2f17; color: #f0c870; }
+.reflection-panel { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid #e0daea; border-radius: 14px; background: #faf8fe; font-size: 13px; line-height: 1.5; display: grid; gap: 10px; }
+.reflection-panel[hidden] { display: none; }
+.reflection-panel p { margin: 0; color: var(--muted); }
+.reflection-panel h4 { margin: 0 0 4px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+.reflection-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.reflection-panel li { display: flex; gap: 8px; align-items: baseline; }
+.reflection-panel li i { font-style: normal; font-weight: 700; width: 14px; flex: none; text-align: center; }
+.reflection-panel li.ok i { color: #13795b; } .reflection-panel li.fail i { color: #c0392b; } .reflection-panel li.warn i { color: #b7791f; }
+.reflection-criteria { display: grid; gap: 4px; }
+.reflection-criteria div { display: grid; grid-template-columns: 110px 1fr 28px; gap: 10px; align-items: center; }
+.reflection-criteria meter { width: 100%; height: 8px; }
+.reflection-criteria b { font-size: 12px; text-align: right; }
+html[data-theme=dark] .reflection-panel { background: #211c29; border-color: #3a3144; }
+html[data-theme=dark] .reflection-panel li.ok i { color: #7fd1b2; } html[data-theme=dark] .reflection-panel li.fail i { color: #ff8a7a; } html[data-theme=dark] .reflection-panel li.warn i { color: #f0c870; }
+#modelMenu .review-depth { display: flex; gap: 10px; align-items: flex-start; padding: 11px 14px; margin-top: 2px; border-top: 1px solid #e0daea; cursor: pointer; }
+#modelMenu .review-depth input { margin-top: 3px; accent-color: #6a3fd6; }
+#modelMenu .review-depth span { display: grid; gap: 2px; }
+html[data-theme=dark] #modelMenu .review-depth { border-color: #3a3144; }
+.reflection-badge { cursor: pointer; }

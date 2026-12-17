@@ -15,6 +15,8 @@ let user = null;
 let registering = false;
 let astraVersion = '2.1';
 const modelKey = 'astra-model';
+const reviewKey = 'astra-review';
+let reviewDepth = 'auto';
 const knownKey = 'astra-known-accounts';
 const readKnown = () => { try { const value = JSON.parse(localStorage.getItem(knownKey) || '{}'); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
 function rememberAccount(email, force = false) {
@@ -593,6 +595,45 @@ function documentCards(entry, {latest, live}) {
   }
   return wrap;
 }
+// ---- Detalle de la revisión de Gemma 3.0 Astra: insignia + panel desplegable con lo que se comprobó ----
+const criterionNames = {relevancia:'Relevancia', completitud:'Completitud', exactitud:'Exactitud', instrucciones:'Instrucciones', claridad:'Claridad'};
+const verdictText = {ok:['✓ Revisada', 'Gemma 3.0 Astra comprobó que la respuesta encaja con lo que pediste.'], improved:['✓ Mejorada tras revisarla', 'Gemma 3.0 Astra detectó fallos y los corrigió antes de responderte.'], kept:['✓ Revisada con observaciones', 'Gemma 3.0 Astra revisó la respuesta; quedan observaciones que no pudo resolver.']};
+function reflectionDetails(info) {
+  const verdict = verdictText[info.verdict] ? info.verdict : 'ok';
+  const list = value => Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, 8) : [];
+  const badge = document.createElement('button');
+  badge.type = 'button';
+  badge.className = 'reflection-badge ' + verdict;
+  badge.textContent = verdictText[verdict][0];
+  badge.title = verdictText[verdict][1] + ' Pulsa para ver los detalles.';
+  badge.setAttribute('aria-expanded', 'false');
+  const panel = document.createElement('div');
+  panel.className = 'reflection-panel';
+  panel.hidden = true;
+  const section = (title, ...nodes) => { const box = document.createElement('section'); const heading = document.createElement('h4'); heading.textContent = title; box.append(heading, ...nodes); panel.append(box); return box; };
+  const rows = (items, className) => { const ul = document.createElement('ul'); for (const [mark, text, extra] of items) { const li = document.createElement('li'); li.className = className(extra); const m = document.createElement('i'); m.textContent = mark; m.setAttribute('aria-hidden', 'true'); li.append(m, text); ul.append(li); } return ul; };
+  const intro = document.createElement('p');
+  const seconds = Number.isFinite(info.ms) ? ' en ' + (info.ms / 1000).toFixed(1).replace('.', ',') + ' s' : '';
+  intro.textContent = verdictText[verdict][1] + (Number.isFinite(info.score) ? ' Puntuación del revisor: ' + String(info.score).replace('.', ',') + '/10.' : '') + (info.rounds ? ' Rondas de mejora: ' + info.rounds + '.' : '') + (seconds ? ' Proceso completo' + seconds + '.' : '');
+  panel.append(intro);
+  const checklist = Array.isArray(info.checklist) ? info.checklist.filter(item => item && typeof item.text === 'string').slice(0, 12) : [];
+  if (checklist.length) section('Lo que pediste', rows(checklist.map(item => [item.ok ? '✓' : '✗', item.text, item.ok]), ok => ok ? 'ok' : 'fail'));
+  const checks = Array.isArray(info.checks) ? info.checks.filter(item => item && typeof item.name === 'string' && item.status !== 'skipped').slice(0, 14) : [];
+  if (checks.length) section('Comprobaciones automáticas', rows(checks.map(item => [item.status === 'ok' ? '✓' : item.status === 'warn' ? '!' : '✗', item.name, item.status]), status => status));
+  const fixed = list(info.fixed), remaining = list(info.remaining), issues = list(info.issues);
+  if (fixed.length) section('Corregido', rows(fixed.map(text => ['✓', text, 'ok']), status => status));
+  if (remaining.length || (!fixed.length && issues.length)) section('Observaciones', rows((remaining.length ? remaining : issues).map(text => ['!', text, 'warn']), status => status));
+  const criteria = Object.entries(info.criteria || {}).filter(([key, value]) => criterionNames[key] && Number.isFinite(value));
+  if (criteria.length) {
+    const grid = document.createElement('div');
+    grid.className = 'reflection-criteria';
+    for (const [key, value] of criteria) { const row = document.createElement('div'); const label = document.createElement('span'); label.textContent = criterionNames[key]; const bar = document.createElement('meter'); bar.min = 0; bar.max = 10; bar.value = value; bar.setAttribute('aria-label', criterionNames[key] + ': ' + value + ' de 10'); const number = document.createElement('b'); number.textContent = String(value).replace('.', ','); row.append(label, bar, number); grid.append(row); }
+    section('Valoración del revisor', grid);
+  }
+  badge.onclick = () => { panel.hidden = !panel.hidden; badge.setAttribute('aria-expanded', String(!panel.hidden)); };
+  return {badge, panel};
+}
+
 function message(role, text, attachments = [], model, web, images = [], webUnavailable = false, entry = null, context = {}) {
   const el = document.createElement('div');
   el.className = 'message ' + role;
@@ -605,15 +646,10 @@ function message(role, text, attachments = [], model, web, images = [], webUnava
       badge.textContent = 'Búsqueda web no disponible en este turno';
       name.append(badge);
     }
-    if (context.reflection && ['ok', 'improved'].includes(context.reflection.verdict)) {
-      const badge = document.createElement('small');
-      const improved = context.reflection.verdict === 'improved';
-      badge.className = 'reflection-badge' + (improved ? ' improved' : '');
-      badge.textContent = improved ? '✓ Mejorada tras revisarla' : '✓ Revisada';
-      badge.title = improved ? 'Gemma 3.0 Astra detectó y corrigió: ' + (context.reflection.issues || []).join(' · ') : 'Gemma 3.0 Astra comprobó que la respuesta encaja con lo que pediste.';
-      name.append(badge);
-    }
+    const reflectionPanel = context.reflection && ['ok', 'improved', 'kept'].includes(context.reflection.verdict) ? reflectionDetails(context.reflection) : null;
+    if (reflectionPanel) name.append(reflectionPanel.badge);
     el.append(name);
+    if (reflectionPanel) el.append(reflectionPanel.panel);
     const body = document.createElement('div');
     body.className = 'answer-body';
     const shown = entry ? entry.text : text;
@@ -779,8 +815,14 @@ $('#modelMenu').addEventListener('keydown', event => {
   else if (event.key === 'ArrowDown') { event.preventDefault(); options[(at + 1) % options.length].focus(); }
   else if (event.key === 'ArrowUp') { event.preventDefault(); options[(at - 1 + options.length) % options.length].focus(); }
 });
-try { const saved = window.astraConsent?.allows('preferences') ? localStorage.getItem(modelKey) : null; if (saved) setVersion(saved, false); } catch {}
-document.addEventListener('astra-consent-change', () => { window.astraConsent?.store(modelKey, astraVersion); });
+function setReviewDepth(depth, save = true) {
+  reviewDepth = depth === 'deep' ? 'deep' : 'auto';
+  $('#reviewDeep').checked = reviewDepth === 'deep';
+  if (save) window.astraConsent?.store(reviewKey, reviewDepth);
+}
+$('#reviewDeep').onchange = event => setReviewDepth(event.target.checked ? 'deep' : 'auto');
+try { const saved = window.astraConsent?.allows('preferences') ? localStorage.getItem(modelKey) : null; if (saved) setVersion(saved, false); const depth = window.astraConsent?.allows('preferences') ? localStorage.getItem(reviewKey) : null; if (depth) setReviewDepth(depth, false); } catch {}
+document.addEventListener('astra-consent-change', () => { window.astraConsent?.store(modelKey, astraVersion); window.astraConsent?.store(reviewKey, reviewDepth); });
 $('#aboutOpen').onclick = () => {
   document.body.classList.remove('mobile-side');
   $('#aboutDialog').showModal();
@@ -842,7 +884,7 @@ async function answerTurn(chat, controller, voiceToken = null, voiceMode = false
   const id = chat.id;
   const response = await apiRequest('/api/chat', {
     method:'POST', signal:controller.signal, headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({stream:true, ...(voiceMode && {voice:true}), ...(reflect && !voiceMode && {reflect:true}), messages:compactForModel(chat.messages)})
+    body:JSON.stringify({stream:true, ...(voiceMode && {voice:true}), ...(reflect && !voiceMode && {reflect:true, ...(reviewDepth === 'deep' && {depth:'deep'})}), messages:compactForModel(chat.messages)})
   });
   let frame = null;
   const result = await receiveChat(response,delta=>{

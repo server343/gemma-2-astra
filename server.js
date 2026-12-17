@@ -1,7 +1,7 @@
 import { accountApi, requireUser, checkChatLimit } from './accounts.js';
 import { createRouter } from './router.js';
 import { chatStream } from './completion-stream.js';
-import { transcribeAudio, synthesizeSpeech, voiceConfig } from './speech.js';
+import { transcribeAudio, synthesizeSpeech, synthesizeAdvanced, voiceConfig, advancedConfig } from './speech.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import http from 'node:http';
@@ -114,7 +114,7 @@ const server = http.createServer(async (req, res) => {
       catch (error) { if (!res.headersSent) return json(res, 503, {error:'El servicio no está disponible en este momento. Inténtalo de nuevo.'}); throw error; }
     }
     if (url.pathname === '/api/chat' && req.method === 'POST') { return await chat(req, res, requireUser(req)); }
-    if (url.pathname === '/api/voice' && req.method === 'GET') { const {neural, provider, voices} = voiceConfig(); return json(res, 200, {neural, provider, voices}); }
+    if (url.pathname === '/api/voice' && req.method === 'GET') { const {neural, provider, voices} = voiceConfig(); const {available, model} = advancedConfig(); return json(res, 200, {neural, provider, voices, advanced:{available, model}}); }
     if (url.pathname === '/api/speak' && req.method === 'POST') {
       if (!allowedOrigin(req)) throw problem(403,'Origen no permitido.');
       const user = requireUser(req);
@@ -125,7 +125,7 @@ const server = http.createServer(async (req, res) => {
       let data; try { data = JSON.parse(Buffer.concat(chunks).toString()); } catch { throw problem(400,'Datos no válidos.'); }
       const controller = new AbortController();
       res.on('close',()=>controller.abort());
-      const {audio, type} = await synthesizeSpeech(data, controller.signal);
+      const {audio, type} = data?.advanced === true ? await synthesizeAdvanced(data, controller.signal) : await synthesizeSpeech(data, controller.signal);
       res.writeHead(200, {'Content-Type':type, 'Cache-Control':'no-store', 'Content-Length':audio.length});
       return res.end(audio);
     }

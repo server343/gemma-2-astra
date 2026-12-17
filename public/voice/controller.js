@@ -10,7 +10,7 @@ export class VoiceController {
     const $ = selector => document.querySelector(selector);
     this.status = $('#voiceStatus'); this.mic = $('#voiceMic'); this.panel = $('#voicePanel'); this.close = $('#voiceClose'); this.stop = $('#voiceStop');
     this.continuous = $('#voiceContinuous'); this.sound = $('#voiceSound'); this.live = $('#voiceTranscript');
-    this.orb = $('#voiceOrb'); this.engineLabel = $('#voiceEngine'); this.voiceSelect = $('#voiceVoice'); this.speed = $('#voiceSpeed'); this.speedValue = $('#voiceSpeedValue'); this.barge = $('#voiceBarge'); this.language = $('#voiceLanguage');
+    this.orb = $('#voiceOrb'); this.engineLabel = $('#voiceEngine'); this.voiceSelect = $('#voiceVoice'); this.speed = $('#voiceSpeed'); this.speedValue = $('#voiceSpeedValue'); this.barge = $('#voiceBarge'); this.language = $('#voiceLanguage'); this.advancedBox = $('#voiceAdvanced'); this.advancedHint = $('#voiceAdvancedHint');
     this.tts = new Speech({request,onSpeaking:()=>this.state('speaking'),onIdle:()=>this.idle(),onError:error});
     this.tts.onNotice = message => { error(message); this.refreshEngine(); };
     this.bargeIn = new BargeIn({onVoice:()=>{ this.bargeActive = false; void this.listen(); }});
@@ -32,6 +32,7 @@ export class VoiceController {
     this.speed.oninput = ()=>{ this.applySettings(); this.saveSettings(); };
     this.voiceSelect.onchange = ()=>{ this.applySettings(); this.saveSettings(); };
     this.language.onchange = ()=>this.saveSettings();
+    this.advancedBox.onchange = ()=>{ this.tts.advancedEnabled = this.advancedBox.checked; this.saveSettings(); this.refreshEngine(); };
     this.barge.onchange = ()=>{ this.saveSettings(); if(!this.barge.checked){ this.bargeActive = false; this.bargeIn.stop(); } };
     if (!this.tts.supported) { this.sound.checked = false; this.sound.disabled = true; this.sound.title = 'Síntesis de voz no disponible en este navegador'; }
     this.loadSettings();
@@ -50,16 +51,17 @@ export class VoiceController {
     } catch { this.saved = {}; }
     if (Number(this.saved.speed) >= 0.8 && Number(this.saved.speed) <= 1.2) this.speed.value = String(this.saved.speed);
     this.barge.checked = Boolean(this.saved.barge);
+    this.advancedBox.checked = Boolean(this.saved.advanced);
     if (['es','ca','en','auto'].includes(this.saved.language)) this.language.value = this.saved.language;
     this.speedValue.textContent = Number(this.speed.value).toFixed(2).replace('.', ',') + '×';
   }
   saveSettings() {
-    this.saved = {...this.saved, speed:Number(this.speed.value), barge:this.barge.checked, language:this.language.value, [this.tts.mode === 'neural' ? 'neuralVoice' : 'nativeVoice']:this.voiceSelect.value};
+    this.saved = {...this.saved, speed:Number(this.speed.value), barge:this.barge.checked, language:this.language.value, advanced:this.advancedBox.checked, [this.tts.baseMode === 'neural' ? 'neuralVoice' : 'nativeVoice']:this.voiceSelect.value};
     window.astraConsent?.store(settingsKey, JSON.stringify(this.saved));
   }
   populateVoices() {
     const select = this.voiceSelect;
-    const neural = this.tts.mode === 'neural';
+    const neural = this.tts.baseMode === 'neural';
     const options = neural
       ? this.tts.config.voices.map(voice => ({value:voice.id, label:voice.name}))
       : (globalThis.speechSynthesis?.getVoices?.() || []).filter(voice => /^es\b/i.test(voice.lang)).map(voice => ({value:voice.name, label:voice.name.replace(/^Microsoft\s+/i, '') + (/natural|online/i.test(voice.name) ? ' · natural' : '')}));
@@ -73,12 +75,17 @@ export class VoiceController {
     const speed = Number(this.speed.value);
     this.speedValue.textContent = speed.toFixed(2).replace('.', ',') + '×';
     this.tts.setSpeed(speed);
-    this.tts.setVoice({native:this.tts.mode === 'neural' ? undefined : this.voiceSelect.value, neural:this.tts.mode === 'neural' ? this.voiceSelect.value || this.tts.config?.voices?.[0]?.id : undefined});
+    this.tts.setVoice({native:this.tts.baseMode === 'neural' ? undefined : this.voiceSelect.value, neural:this.tts.baseMode === 'neural' ? this.voiceSelect.value || this.tts.config?.voices?.[0]?.id : undefined});
   }
   refreshEngine() {
-    const neural = this.tts.mode === 'neural';
-    this.engineLabel.textContent = this.tts.supported ? (neural ? 'Voz natural' : 'Voz del navegador') : 'Sin voz disponible';
-    this.engineLabel.dataset.engine = neural ? 'neural' : 'native';
+    const mode = this.tts.mode;
+    // El Modo Avanzado solo se puede activar si el servidor lo ofrece.
+    this.tts.advancedEnabled = this.advancedBox.checked && this.tts.advancedAvailable;
+    this.advancedBox.disabled = !this.tts.advancedAvailable;
+    this.advancedHint.textContent = this.tts.advancedAvailable ? 'Una IA de voz gratuita de OpenRouter lee en voz alta, palabra por palabra, la respuesta que redacta la IA de texto. Puede ser más lenta o no estar disponible; si falla, Astra usa la voz normal.' : 'No disponible: el servidor no tiene configurada la clave de OpenRouter.';
+    const current = this.tts.mode;
+    this.engineLabel.textContent = this.tts.supported ? (current === 'advanced' ? 'Modo Avanzado (Beta)' : current === 'neural' ? 'Voz natural' : 'Voz del navegador') : 'Sin voz disponible';
+    this.engineLabel.dataset.engine = current === 'native' ? 'native' : 'neural';
     this.populateVoices();
     this.applySettings();
   }

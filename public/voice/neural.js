@@ -46,8 +46,8 @@ export class WebAudioEngine {
 const hasWords = text => /[\p{L}\p{N}]/u.test(text);
 
 export class NeuralSpeechQueue {
-  constructor({request, engine, onSpeaking, onIdle, onError, onFallback, prefetch = 2}) {
-    Object.assign(this, {request, engine, onSpeaking, onIdle, onError, onFallback, prefetch});
+  constructor({request, engine, onSpeaking, onIdle, onError, onFallback, prefetch = 2, extra = {}}) {
+    Object.assign(this, {request, engine, onSpeaking, onIdle, onError, onFallback, prefetch, extra});
     this.items = []; this.buffer = ''; this.generation = 0; this.closed = true; this.playing = false;
     this.voice = ''; this.speed = 1; this.abort = new AbortController(); this.firstFlush = true;
   }
@@ -85,7 +85,7 @@ export class NeuralSpeechQueue {
   fetchAudio(item) {
     const generation = this.generation, signal = this.abort.signal;
     item.audio = (async () => {
-      const response = await this.request('/api/speak', {method:'POST', signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify({text:item.text, voice:this.voice || undefined, speed:this.speed})});
+      const response = await this.request('/api/speak', {method:'POST', signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify({...this.extra, text:item.text, voice:this.voice || undefined, speed:this.speed})});
       if (!response.ok) throw Object.assign(new Error('speak ' + response.status), {status:response.status});
       const bytes = await response.arrayBuffer();
       if (generation !== this.generation) throw new Error('cancelado');

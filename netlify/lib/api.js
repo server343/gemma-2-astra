@@ -2,7 +2,7 @@ import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 import { securityHeaders } from '../../deployment.js';
 import { chatStream } from '../../completion-stream.js';
-import { transcribeAudio, synthesizeSpeech, voiceConfig } from '../../speech.js';
+import { transcribeAudio, synthesizeSpeech, synthesizeAdvanced, voiceConfig, advancedConfig } from '../../speech.js';
 import { planFor, limitsFor, countryFromRequest, createRatesLoader, pricingResponse } from '../../plans.js';
 
 const derive = promisify(scrypt);
@@ -73,7 +73,7 @@ async function limit(store, identity, maximum, now) {
   throw error(429,'Hay demasiadas solicitudes simultáneas. Inténtalo en un momento.');
 }
 
-export function createApi({getStore, complete, origin, now = Date.now, transcribe = transcribeAudio, speak = synthesizeSpeech, rates = createRatesLoader({now})}) {
+export function createApi({getStore, complete, origin, now = Date.now, transcribe = transcribeAudio, speak = synthesizeSpeech, speakAdvanced = synthesizeAdvanced, rates = createRatesLoader({now})}) {
   return async (request, context = {}) => {
     const responseHeaders = headers();
     const send = (status, data) => new Response(JSON.stringify(data),{status,headers:responseHeaders});
@@ -92,7 +92,7 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
         return send(200,{ok:true});
       }
       if (path === '/api/pricing' && request.method === 'GET') return send(200,await pricingResponse({country:countryFromRequest(name => request.headers.get(name),context),loadRates:rates}));
-      if (path === '/api/voice' && request.method === 'GET') { const {neural, provider, voices} = voiceConfig(); return send(200,{neural, provider, voices}); }
+      if (path === '/api/voice' && request.method === 'GET') { const {neural, provider, voices} = voiceConfig(); const {available, model} = advancedConfig(); return send(200,{neural, provider, voices, advanced:{available, model}}); }
       if (['/api/login','/api/register'].includes(path) && request.method === 'POST') {
         const address = context.ip || 'unknown';
         await limit(store,'auth-ip:' + address,20,now());
@@ -122,7 +122,8 @@ export function createApi({getStore, complete, origin, now = Date.now, transcrib
       if (!user) throw error(401,'Inicia sesión para continuar.');
       if (path === '/api/speak' && request.method === 'POST') {
         await limit(store,'speak:' + user.id,limits.speakPerMinute,now());
-        const {audio, type} = await speak(await readBody(request,8192),request.signal);
+        const spoken = await readBody(request,8192);
+        const {audio, type} = spoken.advanced === true ? await speakAdvanced(spoken,request.signal) : await speak(spoken,request.signal);
         const headers = new Headers(responseHeaders);
         headers.set('Content-Type',type);
         return new Response(audio,{status:200,headers});

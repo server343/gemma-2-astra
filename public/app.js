@@ -806,6 +806,7 @@ function toggleModelMenu(open) {
   if (open) menu.querySelector('[aria-selected=true]')?.focus();
 }
 $('#modelPick').onclick = () => toggleModelMenu($('#modelMenu').hidden);
+document.addEventListener('astra-select-model', event => setVersion(event.detail));
 for (const option of document.querySelectorAll('#modelMenu [data-model]')) option.onclick = () => { setVersion(option.dataset.model); toggleModelMenu(false); $('#modelPick').focus(); };
 document.addEventListener('click', event => { if (!event.target.closest('.model-picker')) toggleModelMenu(false); });
 $('#modelMenu').addEventListener('keydown', event => {

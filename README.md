@@ -135,6 +135,10 @@ Astra no impone un tiempo máximo para pensar o escribir (un documento largo pue
 - **Latido**: durante el borrador y la revisión no sale texto, así que el servidor envía un `ping` cada 10 s para que ningún proxy cierre la conexión por inactividad.
 - En Gemma 3.0 el presupuesto de tiempo solo cuenta la fase de revisión; el borrador nunca se limita.
 
+## Mensaje de bienvenida
+
+Al entrar en la web (una vez por pestaña, y después de decidir sobre las cookies para no taparlas) aparece una ventana de comunidad (`public/welcome.js`, `#welcomeDialog` en `index.html`) con el mensaje de Gemma AI y su misión, un icono para cerrarla (también con Esc o pulsando fuera) y, abajo, una pestaña desplegable que explica Gemma 3.0 Astra con un botón para activarla. El texto es HTML estático: la cifra de usuarios diarios del titular se cambia directamente en `#welcomeTitle`, y debe mantenerse veraz. El único dato que se guarda es `astra-welcome` en `sessionStorage` (se borra al cerrar la pestaña).
+
 ## Documentos complejos (PDF, Word y PowerPoint)
 
 El mismo Markdown genera los tres formatos y el modelo traduce lo que pida el usuario a estas opciones:

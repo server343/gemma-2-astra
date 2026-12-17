@@ -1744,3 +1744,62 @@ html[data-theme=dark] .reflection-panel li.ok i { color: #7fd1b2; } html[data-th
 #modelMenu .review-depth span { display: grid; gap: 2px; }
 html[data-theme=dark] #modelMenu .review-depth { border-color: #3a3144; }
 .reflection-badge { cursor: pointer; }
+
+/* Mensaje de bienvenida */
+#welcomeDialog { width:min(720px,calc(100% - 32px)); max-height:calc(100dvh - 40px); overflow:auto; padding:0; border:1px solid #dcd3df; border-radius:20px; color:#302137; background:#fbfaf6; box-shadow:0 28px 100px #17112266; overscroll-behavior:contain; }
+#welcomeDialog[open] { animation:welcome-in .35s cubic-bezier(.2,.8,.2,1); }
+#welcomeDialog::backdrop { background:#21193099; backdrop-filter:blur(5px); }
+@keyframes welcome-in { from { opacity:0; transform:translateY(14px) scale(.98); } to { opacity:1; transform:none; } }
+.welcome-heading { position:sticky; top:0; z-index:2; display:flex; justify-content:space-between; align-items:center; gap:16px; padding:15px 26px; border-bottom:1px solid #e6dfe4; background:#fbfaf6; }
+.welcome-eyebrow { color:#66526d; font-size:10px; font-weight:700; letter-spacing:.12em; }
+#welcomeClose { display:grid; place-items:center; flex:none; width:36px; height:36px; padding:0; border:1px solid #ded5e2; border-radius:50%; background:transparent; color:#49314e; font-size:25px; line-height:1; cursor:pointer; transition:background .15s,transform .15s; }
+#welcomeClose:hover { background:#ece3f4; transform:rotate(5deg); }
+#welcomeClose:focus-visible, .welcome-model-tab:focus-visible, .welcome-actions button:focus-visible { outline:2px solid #6635d4; outline-offset:3px; }
+.welcome-body { padding:6px 38px 8px; }
+.welcome-hero { padding:26px 0 8px; }
+.welcome-badge { display:grid; place-items:center; width:46px; height:46px; border-radius:14px; background:linear-gradient(135deg,#8f63ee,#6635d4); color:#fff; box-shadow:0 10px 26px #6635d44d; }
+.welcome-badge svg { width:22px; height:22px; fill:currentColor; stroke:none; }
+#welcomeTitle { margin:18px 0 14px; font-family:var(--display); font-size:clamp(30px,5.4vw,46px); font-weight:400; line-height:1.08; letter-spacing:-.045em; }
+#welcomeTitle em { color:#6635d4; font-style:normal; }
+#welcomeLead { margin:0 0 10px; font-size:15px; line-height:1.75; color:#4d4256; }
+.welcome-thanks { margin:0; font-size:13px; color:#705c78; }
+.welcome-pillars { list-style:none; margin:22px 0 0; padding:0; display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+.welcome-pillars li { padding:16px 16px 18px; border:1px solid #e6dfe4; border-radius:14px; background:#fff; }
+.welcome-num { display:block; margin-bottom:8px; color:#6635d4; font-size:11px; font-weight:700; letter-spacing:.12em; }
+.welcome-pillars h3 { margin:0 0 6px; font-size:15px; letter-spacing:-.01em; }
+.welcome-pillars p { margin:0; font-size:12.5px; line-height:1.6; color:#64596b; }
+.welcome-note { margin:16px 0 18px; font-size:12px; line-height:1.6; color:#7a6e82; }
+.welcome-model { border-top:1px solid #e0d8ea; background:linear-gradient(180deg,#f3effc,#ece6fa); }
+.welcome-model-tab { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; padding:15px 26px; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.welcome-model-name { display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:16px; font-weight:650; letter-spacing:-.01em; }
+.welcome-model-name svg { width:18px; height:18px; fill:#6635d4; stroke:none; }
+.welcome-model-name em { padding:3px 10px; border-radius:999px; background:linear-gradient(135deg,#8f63ee,#6635d4); color:#fff; font-size:11px; font-style:normal; font-weight:700; letter-spacing:.03em; }
+.welcome-caret { transition:transform .2s; color:#6635d4; }
+.welcome-caret small { margin-right:6px; font-size:12px; font-weight:600; }
+.welcome-model-tab[aria-expanded=true] .welcome-caret { transform:rotate(180deg); }
+.welcome-model-tab[aria-expanded=true] .welcome-caret small { display:none; }
+.welcome-model-panel { padding:0 26px 22px; font-size:13.5px; line-height:1.7; color:#4d4256; }
+.welcome-model-panel[hidden] { display:none; }
+.welcome-model-panel p { margin:0 0 10px; }
+.welcome-steps { margin:0 0 12px; padding-left:20px; display:grid; gap:6px; }
+.welcome-actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }
+.welcome-actions button { padding:10px 18px; border-radius:11px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer; }
+.welcome-primary { border:0; background:linear-gradient(135deg,#8f63ee,#6635d4); color:#fff; box-shadow:0 8px 20px #6635d44d; }
+.welcome-secondary { border:1px solid #cfc4e4; background:#fff; color:#49314e; }
+@media (max-width:640px) { #welcomeDialog { width:calc(100% - 20px); max-height:calc(100dvh - 20px); border-radius:14px; } .welcome-body { padding:4px 20px 6px; } .welcome-pillars { grid-template-columns:1fr; } .welcome-heading, .welcome-model-tab { padding-left:18px; padding-right:18px; } .welcome-model-panel { padding:0 18px 20px; } .welcome-actions button { flex:1; } }
+@media (prefers-reduced-motion:reduce) { #welcomeDialog[open] { animation:none; } }
+html[data-theme=dark] #welcomeDialog { color:var(--ink); background:var(--paper); border-color:var(--line); }
+html[data-theme=dark] .welcome-heading { background:var(--paper); border-color:var(--line); }
+html[data-theme=dark] .welcome-eyebrow, html[data-theme=dark] .welcome-thanks, html[data-theme=dark] .welcome-note { color:#b3a5bd; }
+html[data-theme=dark] #welcomeClose { color:#ddc8ee; border-color:#594260; }
+html[data-theme=dark] #welcomeClose:hover { background:#35283e; }
+html[data-theme=dark] #welcomeLead, html[data-theme=dark] .welcome-model-panel { color:#d2c8da; }
+html[data-theme=dark] .welcome-pillars li { background:#2a2331; border-color:#3a3144; }
+html[data-theme=dark] .welcome-pillars p { color:#b9aec3; }
+html[data-theme=dark] .welcome-model { background:linear-gradient(180deg,#2c2440,#251e36); border-color:#3a3144; }
+html[data-theme=dark] #welcomeTitle em, html[data-theme=dark] .welcome-num, html[data-theme=dark] .welcome-caret { color:#c4a6ff; }
+html[data-theme=dark] .welcome-model-name svg { fill:#c4a6ff; }
+html[data-theme=dark] .welcome-secondary { background:#2a2331; border-color:#4a3f58; color:#ddc8ee; }
+
+.welcome-footer { margin:0; padding:2px 26px 22px; }
+@media (max-width:640px) { .welcome-footer { padding:2px 18px 20px; } }

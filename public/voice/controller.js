@@ -82,7 +82,7 @@ export class VoiceController {
     // El Modo Avanzado solo se puede activar si el servidor lo ofrece.
     this.tts.advancedEnabled = this.advancedBox.checked && this.tts.advancedAvailable;
     this.advancedBox.disabled = !this.tts.advancedAvailable;
-    this.advancedHint.textContent = this.tts.advancedAvailable ? 'Una IA de voz gratuita de OpenRouter lee en voz alta, palabra por palabra, la respuesta que redacta la IA de texto. Puede ser más lenta o no estar disponible; si falla, Astra usa la voz normal.' : 'No disponible: el servidor no tiene configurada la clave de OpenRouter.';
+    this.advancedHint.textContent = this.tts.advancedAvailable ? 'Un modo de voz más natural con el que está experimentando el grupo Gemma AI.' : 'Un modo de voz más natural con el que está experimentando el grupo Gemma AI. No está disponible en este servidor por ahora.';
     const current = this.tts.mode;
     this.engineLabel.textContent = this.tts.supported ? (current === 'advanced' ? 'Modo Avanzado (Beta)' : current === 'neural' ? 'Voz natural' : 'Voz del navegador') : 'Sin voz disponible';
     this.engineLabel.dataset.engine = current === 'native' ? 'native' : 'neural';

@@ -30,23 +30,24 @@ export function reviewDocument({format, markdown}, {request = '', truncated = fa
   const add = (level, code, message) => issues.push({level, code, message});
   const text = blocks.flatMap(block => block.type === 'heading' || block.type === 'paragraph' ? [plain(block.runs)] :
     block.type === 'list' ? block.items.map(item => plain(item.runs)) : block.type === 'callout' ? block.paragraphs.map(plain) :
-    block.type === 'table' ? [...block.header, ...block.rows.flat()].map(plain) : block.type === 'code' ? block.lines : []).join('\n');
+    block.type === 'table' ? [...block.header, ...block.rows.flat()].map(plain) : block.type === 'kpi' ? block.items.flatMap(item => [item.label, item.value]) : block.type === 'chart' ? [block.spec.title, ...block.spec.labels] : block.type === 'code' ? block.lines : []).join('\n');
   const wordCount = words(text);
   const headings = blocks.filter(block => block.type === 'heading');
   const sections = headings.filter(block => block.level === 2).length || headings.filter(block => block.level === 1).length;
   const tables = blocks.filter(block => block.type === 'table').length;
+  const charts = blocks.filter(block => block.type === 'chart').length;
   let slides = 0, pages = 0;
   if (format === 'pptx') {
     const deck = slidesFrom(blocks, meta.title || 'Presentación');
     slides = deck.pages.length + 1 + (meta.toc && deck.pages.length > 2 ? 1 : 0);
     for (const page of deck.pages) {
-      const items = page.items.filter(item => !item.table);
+      const items = page.items.filter(item => item.runs);
       const total = items.reduce((sum, item) => sum + words(plain(item.runs)), 0);
       if (items.length > 9 || total > 130) add('warn', 'slide-overload', 'La diapositiva «' + page.title + '» tiene demasiado texto (' + total + ' palabras).');
       for (const item of items) if (words(plain(item.runs)) > 30) { add('warn', 'bullet-long', 'En «' + page.title + '» hay un punto de más de 30 palabras; conviene acortarlo.'); break; }
     }
   } else {
-    pages = Math.max(1, Math.ceil(wordCount / 450 + tables * 0.12 + headings.length * 0.05 + blocks.filter(block => block.type === 'pagebreak').length * 0.3)) + (meta.cover ? 1 : 0) + (meta.toc ? 1 : 0);
+    pages = Math.max(1, Math.ceil(wordCount / 450 + tables * 0.12 + charts * 0.38 + blocks.filter(block => block.type === 'kpi').length * 0.15 + headings.length * 0.05 + blocks.filter(block => block.type === 'pagebreak').length * 0.3)) + (meta.cover ? 1 : 0) + (meta.toc ? 1 : 0);
     for (const block of blocks) if (block.type === 'paragraph' && words(plain(block.runs)) > 170) { add('warn', 'long-paragraph', 'Hay un párrafo de más de 170 palabras; conviene dividirlo.'); break; }
     if (!headings.length && !meta.title) add('warn', 'no-title', 'El documento no tiene título (falta una línea «# Título»).');
     if (wordCount > 600 && headings.length < 2) add('warn', 'no-structure', 'El texto es largo pero no tiene secciones (##).');
@@ -80,6 +81,7 @@ export function reviewDocument({format, markdown}, {request = '', truncated = fa
   check('sections', sections, 'secciones', () => 0);
   const parts = [format === 'pptx' ? slides + ' diapositivas' : '≈' + pages + (pages === 1 ? ' página' : ' páginas'), sections + (sections === 1 ? ' sección' : ' secciones')];
   if (tables) parts.push(tables + (tables === 1 ? ' tabla' : ' tablas'));
+  if (charts) parts.push(charts + (charts === 1 ? ' gráfico' : ' gráficos'));
   parts.push(wordCount + ' palabras');
   return {stats:{words:wordCount, sections, tables, slides, pages}, summary:parts.join(' · '), issues, errors:issues.filter(issue => issue.level === 'error'), warnings:issues.filter(issue => issue.level === 'warn')};
 }

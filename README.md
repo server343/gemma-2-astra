@@ -110,6 +110,17 @@ La instalación local y Netlify tienen bases de datos independientes. Las cuenta
 - **País y moneda.** `GET /api/pricing` devuelve el precio en todas las monedas compatibles (EUR, USD, GBP, MXN, ARS, COP, CLP, BRL, JPY…) y el país deducido de las cabeceras del proveedor (`CF-IPCountry`, `X-Vercel-IP-Country`, `X-NF-Country`, geolocalización de Netlify…). Si no hay cabecera (Render no siempre la añade), el navegador usa el idioma (`es-MX` → México) y después la zona horaria. El usuario puede cambiar la moneda en el desplegable. La eurozona paga exactamente 20,99 €; en el resto se convierte con tipos de cambio actuales (`open.er-api.com`, caché de 12 horas) y, si no están disponibles, con tipos aproximados incluidos en `public/pricing.js` (se indica «cambio aproximado»). Desactiva la consulta con `ASTRA_FX=off`. Los importes se redondean a una cifra cómoda y los impuestos y el importe final se confirmarán al pagar.
 - **Cookies.** Un aviso de consentimiento (`public/consent.js`) ofrece «Aceptar todas», «Rechazar opcionales» y «Configurar». Solo se usan una cookie necesaria de sesión y almacenamiento local de preferencias (tema, moneda, aviso de cuenta perdida); no hay analítica ni publicidad. Sin consentimiento no se guarda ninguna preferencia, rechazar borra las existentes, la elección caduca a los 12 meses y se puede cambiar desde el enlace «Cookies». El texto es una política técnica de cookies; antes de cobrar conviene revisar con asesoría legal la política de privacidad, las condiciones del servicio y los datos fiscales.
 
+## Documentos complejos (PDF, Word y PowerPoint)
+
+El mismo Markdown genera los tres formatos y el modelo traduce lo que pida el usuario a estas opciones:
+
+- **Cabecera de opciones** (`---` … `---`, con nombres en español o inglés): `page` (A4/Letter), `orientation` (vertical/horizontal), `margins` (estrechos/normales/amplios), `font` (sans/serif/mono), `size` (8-16 pt), `spacing` (compacto/normal/amplio), `columns` (1 o 2), `align` (izquierda/justificado), `numbering` (títulos 1., 1.1), `header`, `footer`, `pagenumbers`, `watermark`, `cover`, `toc`, `color`, y solo para PowerPoint `background` (oscuro) y `ratio` (4:3).
+- **Elementos:** gráficos de barras, barras horizontales, líneas, áreas y circulares (`~~~chart`), tarjetas de cifras (`~~~kpi`), avisos de color (`> [!info]`, `[!aviso]`, `[!exito]`, `[!peligro]`), tablas con alineación por columna (las numéricas se alinean solas), listas anidadas, código y saltos de página.
+- **PDF:** tamaño y orientación de página, fuentes Helvetica, Times o Courier, columnas, justificado, marca de agua, encabezado y pie, índice con números de página y gráficos incrustados como imagen.
+- **Word:** secciones de una y dos columnas, fuente y tamaño del documento, estilos de aviso por color, tablas alineadas, marca de agua en la cabecera, cabecera y pie, y gráficos como imágenes incrustadas.
+- **PowerPoint:** 16:9 o 4:3, tema oscuro, diapositiva de contenido, tarjetas de cifras, gráficos como imagen, tablas alineadas y reparto automático del contenido sin dejar títulos huérfanos.
+- Los gráficos se dibujan en el navegador; si no hubiera lienzo disponible se sustituyen por una tabla con los mismos datos.
+
 ## Visor de documentos
 
 Cada documento que crea la IA tiene una tarjeta con **Ver documento** y **Descargar**; el visor se abre dentro de la web sin descargar nada y también permite descargar el archivo.
@@ -117,7 +128,9 @@ Cada documento que crea la IA tiene una tarjeta con **Ver documento** y **Descar
 - **PDF:** se dibuja página a página en un lienzo con **la misma maquetación** que el archivo descargable (`layoutPdf` en `public/docs/pdf.js`), así que la portada, el índice con números de página, las tablas y los pies son exactamente los del PDF. Funciona en cualquier navegador, también en móvil, y no depende del visor PDF del navegador ni exige cambiar la política de seguridad del sitio.
 - **Word:** hoja continua con portada, índice con enlaces, avisos, tablas y color de acento. Es una vista previa: Word pagina el archivo a su manera.
 - **PowerPoint:** diapositivas 16:9 con portada, contenido, tablas y numeración, con navegación (botones o flechas del teclado).
-- Zoom con los botones o las teclas `+` y `−`, indicador de página, cierre con `Esc` y tema claro u oscuro. Cada tarjeta, incluidas las versiones anteriores de un documento, se puede abrir.
+- **PC:** barra lateral de miniaturas (PDF y presentaciones), salto directo a una página, ajuste al ancho o a la página completa, zoom (`+`, `−`, `0`), pantalla completa (`F`), abrir el PDF en una pestaña para imprimirlo y teclado completo (flechas, `AvPág`/`RePág`, `Inicio`/`Fin`, `T` para las miniaturas, `Esc`). Las páginas del PDF se dibujan solo cuando están a la vista.
+- **Móvil:** pantalla completa, controles grandes, pellizco para ampliar (hasta 300 %), doble toque para alternar el zoom y deslizar para cambiar de diapositiva.
+- Cada tarjeta, incluidas las versiones anteriores de un documento, se puede abrir; tema claro u oscuro.
 
 ### Render y otros servidores sin disco (cuentas que desaparecen)
 

@@ -1,11 +1,12 @@
 import { createZip } from './zip.js';
 import { esc, header, relationships } from './xml.js';
-import { plain } from './markdown.js';
+import { plain, calloutColors } from './markdown.js';
+import { chartImage, canvasPng, chartAsTable, canDrawCharts } from './chart.js';
 
 const A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
-const width = 12192000, height = 6858000, left = 609600, bodyWidth = 10972800;
-let purple = '3B1F9E', accent = '4B2BB5';
-const ink = '25222F';
+const height = 6858000;
+let width = 12192000, left = 609600, bodyWidth = 10972800;
+let purple = '3B1F9E', accent = '4B2BB5', ink = '25222F', titleInk = '3B1F9E', dark = false;
 const darken = hex => hex.match(/../g).map(part => Math.round(parseInt(part, 16) * .78).toString(16).padStart(2, '0')).join('').toUpperCase();
 
 const runs = (items, size, color, bold = false) => items.map(run =>
@@ -16,7 +17,7 @@ function paragraph(item, size) {
   const marker = item.bullet === false ? '<a:buNone/>' : '<a:buFont typeface="Arial"/><a:buChar char="' + (item.level ? '–' : '•') + '"/>';
   const indent = item.bullet === false ? 0 : 285750;
   return '<a:p><a:pPr marL="' + (item.level * 380000 + indent) + '" indent="' + (-indent) + '"><a:spcBef><a:spcPts val="' + (item.heading ? 900 : 500) + '"/></a:spcBef>' + marker + '</a:pPr>' +
-    runs(item.runs, item.heading ? size + 200 : size, item.heading ? purple : ink, item.heading) + '</a:p>';
+    runs(item.runs, item.heading ? size + 200 : size, item.color || (item.heading ? titleInk : ink), item.heading) + '</a:p>';
 }
 
 const shape = (id, name, ph, x, y, w, h, content, extra = '') =>
@@ -30,14 +31,34 @@ function tableFrame(id, block, y) {
   const columns = block.header.length;
   const col = Math.floor(bodyWidth / columns);
   const size = columns > 4 ? 1200 : 1400;
-  const cell = (content, head) => '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>' + runs(content, size, head ? 'FFFFFF' : ink, head) + '</a:p></a:txBody><a:tcPr marL="91440" marR="91440" marT="45720" marB="45720"><a:lnL w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnL><a:lnR w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnR><a:lnT w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnT><a:lnB w="6350"><a:solidFill><a:srgbClr val="B9B2D6"/></a:solidFill></a:lnB><a:solidFill><a:srgbClr val="' + (head ? accent : 'FFFFFF') + '"/></a:solidFill></a:tcPr></a:tc>';
+  const line = (side, color) => '<a:ln' + side + ' w="6350"><a:solidFill><a:srgbClr val="' + color + '"/></a:solidFill></a:ln' + side + '>';
+  const border = dark ? '4A4458' : 'B9B2D6';
+  const cell = (content, head, index) => '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>' + (block.align?.[index] && block.align[index] !== 'left' ? '<a:pPr algn="' + (block.align[index] === 'right' ? 'r' : 'ctr') + '"/>' : '') + runs(content, size, head ? 'FFFFFF' : ink, head) + '</a:p></a:txBody><a:tcPr marL="91440" marR="91440" marT="45720" marB="45720">' +
+    line('L', border) + line('R', border) + line('T', border) + line('B', border) + '<a:solidFill><a:srgbClr val="' + (head ? accent : dark ? '24202D' : 'FFFFFF') + '"/></a:solidFill></a:tcPr></a:tc>';
   const rowHeight = 400000;
   const rows = [block.header, ...block.rows];
   return '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="' + id + '" name="Tabla ' + id + '"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>' +
     '<p:xfrm><a:off x="' + left + '" y="' + y + '"/><a:ext cx="' + col * columns + '" cy="' + rowHeight * rows.length + '"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>' +
     Array.from({length:columns}, () => '<a:gridCol w="' + col + '"/>').join('') + '</a:tblGrid>' +
-    rows.map((row, index) => '<a:tr h="' + rowHeight + '">' + row.map(content => cell(content, index === 0)).join('') + '</a:tr>').join('') + '</a:tbl></a:graphicData></a:graphic></p:graphicFrame>';
+    rows.map((row, index) => '<a:tr h="' + rowHeight + '">' + row.map((content, column) => cell(content, index === 0, column)).join('') + '</a:tr>').join('') + '</a:tbl></a:graphicData></a:graphic></p:graphicFrame>';
 }
+
+// Tarjetas de cifras: un rectángulo con etiqueta, valor y variación por indicador.
+function kpiCards(id, items, y) {
+  const perRow = Math.min(4, items.length), gap = 180000, w = Math.floor((bodyWidth - gap * (perRow - 1)) / perRow), h = 1150000;
+  const shapes = [];
+  items.forEach((item, index) => {
+    const x = left + (index % perRow) * (w + gap), top = y + Math.floor(index / perRow) * (h + gap);
+    const noteColor = /^[-−]/.test(item.note) ? 'D9534F' : /^\+/.test(item.note) ? '2EA47A' : '8A8A99';
+    shapes.push('<p:sp><p:nvSpPr><p:cNvPr id="' + (id + index) + '" name="Indicador ' + (index + 1) + '"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="' + x + '" y="' + top + '"/><a:ext cx="' + w + '" cy="' + h + '"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 8000"/></a:avLst></a:prstGeom><a:solidFill><a:srgbClr val="' + (dark ? '2A2633' : 'F4F1FB') + '"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="' + accent + '"/></a:solidFill></a:ln></p:spPr>' +
+      '<p:txBody><a:bodyPr wrap="square" lIns="137160" tIns="91440" rIns="91440" bIns="45720" anchor="ctr"/><a:lstStyle/>' +
+      '<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr>' + runs([{t:item.label}], 1300, '8A8A99') + '</a:p>' +
+      '<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr>' + runs([{t:item.value}], 3000, dark ? 'FFFFFF' : titleInk, true) + '</a:p>' +
+      (item.note ? '<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr>' + runs([{t:item.note}], 1300, noteColor, true) + '</a:p>' : '') + '</p:txBody></p:sp>');
+  });
+  return {xml:shapes.join(''), height:Math.ceil(items.length / perRow) * (h + gap)};
+}
+const picture = (id, relId, x, y, w, h, name) => '<p:pic><p:nvPicPr><p:cNvPr id="' + id + '" name="' + esc(name) + '" descr="' + esc(name) + '"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="' + relId + '"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="' + x + '" y="' + y + '"/><a:ext cx="' + w + '" cy="' + h + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>';
 
 // Reparte el contenido de cada sección en diapositivas con una cantidad razonable de texto.
 export function slidesFrom(blocks, name) {
@@ -54,7 +75,9 @@ export function slidesFrom(blocks, name) {
     if (block.type === 'heading') current.items.push({runs:block.runs, level:0, bullet:false, heading:true});
     else if (block.type === 'paragraph') current.items.push({runs:block.runs, level:0, bullet:false});
     else if (block.type === 'list') for (const item of block.items) current.items.push({runs:block.ordered ? [{t:(current.items.filter(entry => entry.numbered).length + 1) + '. '}, ...item.runs] : item.runs, level:Math.min(1, item.level), numbered:block.ordered, bullet:!block.ordered});
-    else if (block.type === 'callout') for (const runsList of block.paragraphs) current.items.push({runs:runsList.map(run => ({...run, i:true})), level:0, bullet:false});
+    else if (block.type === 'callout') for (const runsList of block.paragraphs) current.items.push({runs:runsList.map(run => ({...run, i:true})), level:0, bullet:false, color:calloutColors[block.kind]});
+    else if (block.type === 'chart') current.items.push({chart:block.spec});
+    else if (block.type === 'kpi') current.items.push({kpi:block.items});
     else if (block.type === 'code') current.items.push({runs:[{t:block.lines.join(' ⏎ '), c:true}], level:0, bullet:false});
     else if (block.type === 'table') { current.items.push({table:block}); }
   }
@@ -62,21 +85,23 @@ export function slidesFrom(blocks, name) {
   for (const slide of slides) {
     let page = {title:slide.title, items:[], lines:0};
     const flush = () => { if (page.items.length) pages.push(page); page = {title:slide.title, items:[], lines:0}; };
+    // Un subtítulo no se queda solo al final de una diapositiva: pasa a la siguiente con su contenido.
+    const breakPage = () => { const carry = page.items.at(-1)?.heading ? page.items.pop() : null; flush(); if (carry) { page.items.push(carry); page.lines += 2; } };
     for (const item of slide.items) {
       if (item.table) {
         const rows = item.table.rows;
         for (let start = 0; start < Math.max(rows.length, 1); start += 8) {
           const chunk = rows.slice(start, start + 8);
           const cost = chunk.length * 1.3 + 2;
-          if (page.lines + cost > 11 && page.items.length) flush();
+          if (page.lines + cost > 11 && page.items.length) breakPage();
           page.items.push({table:{...item.table, rows:chunk}});
           page.lines += cost;
           if (start + 8 < rows.length) flush();
         }
         continue;
       }
-      const lines = Math.ceil(plain(item.runs).length / (item.level ? 70 : 78)) + (item.heading ? 1 : 0);
-      if (page.lines + lines > 11 && page.items.length) flush();
+      const lines = item.chart ? 9 : item.kpi ? Math.ceil(item.kpi.length / 4) * 2.5 : Math.ceil(plain(item.runs).length / (item.level ? 70 : 78)) + (item.heading ? 1 : 0);
+      if (page.lines + lines > 11 && page.items.length) breakPage();
       page.items.push(item);
       page.lines += lines;
     }
@@ -94,14 +119,22 @@ export function planDeck(blocks, {title, meta = {}}) {
   const deck = slidesFrom(blocks, meta.title || title);
   if (meta.toc && deck.pages.length > 2) {
     const titles = [...new Set(deck.pages.map(page => page.title.replace(/ \(\d+\)$/, '')))].slice(0, 9);
-    deck.pages.unshift({title:'Contenido', items:titles.map((text, index) => ({runs:[{t:(index + 1) + '. ' + text}], level:0, bullet:false})), lines:0});
+    deck.pages.unshift({title:'Contenido', items:titles.map((text, index) => ({runs:[{t:/^\d+(?:\.\d+)*\.?\s/.test(text) ? text : (index + 1) + '. ' + text}], level:0, bullet:false})), lines:0});
   }
   return deck;
 }
 
-export function buildPptx(blocks, {title, meta = {}}) {
+export async function buildPptx(blocks, {title, meta = {}}) {
   accent = meta.accent || '4B2BB5';
   purple = darken(accent);
+  dark = Boolean(meta.dark);
+  ink = dark ? 'ECE8F5' : '25222F';
+  titleInk = dark ? 'FFFFFF' : purple;
+  width = meta.ratio === '4:3' ? 9144000 : 12192000;
+  left = meta.ratio === '4:3' ? 457200 : 609600;
+  bodyWidth = width - left * 2;
+  if (!canDrawCharts()) blocks = blocks.map(block => block.type === 'chart' ? chartAsTable(block.spec) : block);
+  const media = [];
   const deck = planDeck(blocks, {title, meta});
   const footer = meta.footer || meta.title || title;
   const slideNumber = (id, number) => '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="Pie"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="' + left + '" y="6400800"/><a:ext cx="' + bodyWidth + '" cy="320040"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" rIns="0" anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="r"/><a:r><a:rPr lang="es-ES" sz="1000"><a:solidFill><a:srgbClr val="8A8A99"/></a:solidFill></a:rPr><a:t>' + esc(footer) + '   ·   </a:t></a:r><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="es-ES" sz="1000"><a:solidFill><a:srgbClr val="8A8A99"/></a:solidFill></a:rPr><a:t>' + number + '</a:t></a:fld></a:p></p:txBody></p:sp>';
@@ -130,12 +163,23 @@ export function buildPptx(blocks, {title, meta = {}}) {
     };
     for (const item of page.items) {
       if (item.table) { flushText(); content.push(tableFrame(id++, item.table, y)); y += 400000 * (item.table.rows.length + 1) + 200000; }
+      else if (item.kpi) { flushText(); const cards = kpiCards(id, item.kpi, y); id += item.kpi.length; content.push(cards.xml); y += cards.height + 120000; }
+      else if (item.chart) {
+        flushText();
+        const image = chartImage(item.chart, 720, 400, accent, 2);
+        if (!image) { content.push(tableFrame(id++, chartAsTable(item.chart), y)); y += 400000 * (item.chart.labels.length + 1) + 200000; continue; }
+        const mediaIndex = media.length + 1;
+        media.push({name:'ppt/media/chart' + mediaIndex + '.png', data:await canvasPng(image.canvas), slide:slides.length + 1});
+        const h = Math.min(4300000, 6309360 - y), w = Math.round(h * 720 / 400) > bodyWidth ? bodyWidth : Math.round(h * 720 / 400), hh = Math.round(w * 400 / 720);
+        content.push(picture(id++, 'rIdImg' + mediaIndex, left + Math.round((bodyWidth - w) / 2), y, w, hh, 'Gráfico: ' + (item.chart.title || mediaIndex)));
+        y += hh + 120000;
+      }
       else text.push(item);
     }
     flushText();
-    slides.push('<p:sld ' + A + '><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>' +
+    slides.push('<p:sld ' + A + '><p:cSld>' + (dark ? '<p:bg><p:bgPr><a:solidFill><a:srgbClr val="15131C"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>' : '') + '<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>' +
       rectangle(10, 0, 0, 182880, height, accent) +
-      shape(2, 'Título', '<p:ph type="title"/>', left, 365760, bodyWidth, 914400, '<a:p>' + runs([{t:page.title}], 3000, purple, true) + '</a:p>', 'anchor="ctr"') +
+      shape(2, 'Título', '<p:ph type="title"/>', left, 365760, bodyWidth, 914400, '<a:p>' + runs([{t:page.title}], 3000, titleInk, true) + '</a:p>', 'anchor="ctr"') +
       content.join('') + slideNumber(90, slides.length + 1) + '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>');
   }
   const color = (tag, value) => '<a:' + tag + '><a:srgbClr val="' + value + '"/></a:' + tag + '>';
@@ -158,7 +202,7 @@ export function buildPptx(blocks, {title, meta = {}}) {
   const layout = header + '<p:sldLayout ' + A + ' type="obj" preserve="1"><p:cSld name="Título y contenido"><p:spTree>' + placeholders + '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>';
   const presentation = header + '<p:presentation ' + A + '><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>' +
     slides.map((_, index) => '<p:sldId id="' + (256 + index) + '" r:id="rId' + (3 + index) + '"/>').join('') + '</p:sldIdLst><p:sldSz cx="' + width + '" cy="' + height + '"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>';
-  const types = header + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+  const types = header + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' + (media.length ? '<Default Extension="png" ContentType="image/png"/>' : '') +
     '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>' +
     '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>' +
     '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>' +
@@ -180,7 +224,9 @@ export function buildPptx(blocks, {title, meta = {}}) {
   ];
   slides.forEach((slide, index) => {
     files.push({name:'ppt/slides/slide' + (index + 1) + '.xml', data:header + slide});
-    files.push({name:'ppt/slides/_rels/slide' + (index + 1) + '.xml.rels', data:relationships([['rId1', 'officeDocument/2006/relationships/slideLayout', '../slideLayouts/slideLayout1.xml']])});
+    const images = media.map((item, mediaIndex) => item.slide === index + 1 ? ['rIdImg' + (mediaIndex + 1), 'officeDocument/2006/relationships/image', '../media/chart' + (mediaIndex + 1) + '.png'] : null).filter(Boolean);
+    files.push({name:'ppt/slides/_rels/slide' + (index + 1) + '.xml.rels', data:relationships([['rId1', 'officeDocument/2006/relationships/slideLayout', '../slideLayouts/slideLayout1.xml'], ...images])});
   });
+  for (const item of media) files.push({name:item.name, data:item.data});
   return createZip(files, 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
 }

@@ -352,8 +352,9 @@ function cachedReview(doc) {
   return reviewCache.get(key);
 }
 // ---- Visor de documentos dentro de la web ----
-const zoomSteps = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const zoomSteps = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 let viewer = null;
+const wide = () => matchMedia('(min-width: 900px)').matches;
 function viewerPage() {
   if (!viewer) return;
   const {view} = viewer;
@@ -362,7 +363,39 @@ function viewerPage() {
   if (view.kind === 'deck') index = view.index;
   else [...view.element.children].forEach((child, i) => { if (child.getBoundingClientRect().top - body.getBoundingClientRect().top <= 60) index = i; });
   viewer.index = index;
-  $('#viewerPage').textContent = (index + 1) + ' / ' + view.count;
+  if (document.activeElement !== $('#viewerPageInput')) $('#viewerPageInput').value = index + 1;
+  $('#viewerPageInput').max = view.count;
+  $('#viewerPageTotal').textContent = '/ ' + view.count;
+  for (const [i, thumb] of [...$('#viewerThumbs').children].entries()) thumb.classList.toggle('current', i === index);
+  $('#viewerThumbs').children[index]?.scrollIntoView?.({block:'nearest'});
+}
+function buildThumbs() {
+  const nav = $('#viewerThumbs');
+  nav.replaceChildren();
+  if (!viewer || !viewer.view.thumbnail || viewer.view.count < 2) return;
+  for (let i = 0; i < viewer.view.count; i++) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'viewer-thumb'; button.setAttribute('aria-label', (viewer.view.kind === 'deck' ? 'Diapositiva ' : 'Página ') + (i + 1));
+    button.append(viewer.view.thumbnail(i), Object.assign(document.createElement('span'), {textContent:i + 1}));
+    button.onclick = () => viewerGo(i);
+    nav.append(button);
+  }
+}
+function setThumbs(open) {
+  const available = Boolean(viewer?.view.thumbnail) && viewer.view.count > 1 && wide();
+  const show = open && available;
+  $('#viewerThumbs').hidden = !show;
+  $('#viewerThumbsToggle').setAttribute('aria-pressed', String(show));
+  $('#viewerThumbsToggle').hidden = !available;
+  if (show && !$('#viewerThumbs').children.length) buildThumbs();
+  if (viewer) { viewer.thumbs = open; viewerPage(); }
+}
+function layoutViewer() {
+  if (!viewer) return;
+  const body = $('#viewerBody');
+  viewer.view.resize(body.clientWidth, body.clientHeight);
+  setThumbs(viewer.thumbs);
+  viewerPage();
 }
 function openViewer(doc) {
   let view;
@@ -371,54 +404,126 @@ function openViewer(doc) {
   const dialog = $('#docViewer');
   const body = $('#viewerBody');
   const label = formats[doc.format].label;
-  viewer = {view, doc, index:0};
+  viewer = {view, doc, index:0, thumbs:wide()};
   $('#viewerTitle').textContent = doc.name + '.' + formats[doc.format].extension;
   $('#viewerMeta').textContent = label + ' · ' + cachedReview(doc).summary;
   $('#viewerNote').textContent = doc.format === 'pdf' ? 'Así se verá el PDF al descargarlo.' : 'Vista previa: el diseño final se ajusta al abrir el archivo en ' + (doc.format === 'docx' ? 'Word' : 'PowerPoint') + '.';
   body.dataset.kind = view.kind;
   body.replaceChildren(view.element);
   body.scrollTop = 0;
+  $('#viewerThumbs').replaceChildren();
   $('#viewerZoomGroup').hidden = view.kind === 'deck';
+  $('#viewerFit').hidden = view.kind !== 'pages';
   $('#viewerPager').hidden = view.count < 2;
+  $('#viewerOpen').hidden = doc.format !== 'pdf';
+  $('#viewerFull').hidden = !dialog.requestFullscreen;
   $('#viewerZoomValue').textContent = '100%';
   if (!dialog.open) dialog.showModal();
-  view.resize(body.clientWidth);
-  viewerPage();
-  view.element.addEventListener?.('slidechange', viewerPage);
+  view.element.addEventListener?.('slidechange', () => { viewerPage(); });
+  layoutViewer();
   body.focus();
+}
+function viewerSetZoom(value) {
+  if (!viewer || viewer.view.kind === 'deck') return;
+  const {view} = viewer;
+  view.zoom = Math.max(0.5, Math.min(3, value));
+  $('#viewerZoomValue').textContent = Math.round(view.zoom * 100) + '%';
+  view.render();
+  viewerPage();
 }
 function viewerZoom(direction) {
   if (!viewer || viewer.view.kind === 'deck') return;
   const {view} = viewer;
   const current = zoomSteps.indexOf(zoomSteps.reduce((best, step) => Math.abs(step - view.zoom) < Math.abs(best - view.zoom) ? step : best));
-  view.zoom = zoomSteps[Math.max(0, Math.min(zoomSteps.length - 1, current + direction))];
-  $('#viewerZoomValue').textContent = Math.round(view.zoom * 100) + '%';
-  view.render();
+  viewerSetZoom(zoomSteps[Math.max(0, Math.min(zoomSteps.length - 1, current + direction))]);
 }
-function viewerMove(direction) {
+function viewerGo(index) {
   if (!viewer) return;
   const {view} = viewer;
-  if (view.kind === 'deck') view.show(view.index + direction);
-  else view.goTo(viewer.index + direction);
+  const target = Math.max(0, Math.min(view.count - 1, index));
+  if (view.kind === 'deck') view.show(target); else view.goTo(target);
+}
+async function viewerFullscreen() {
+  const dialog = $('#docViewer');
+  try { if (document.fullscreenElement) await document.exitFullscreen(); else await dialog.requestFullscreen(); } catch {}
+}
+async function viewerOpenTab() {
+  if (!viewer || viewer.doc.format !== 'pdf') return;
+  const popup = window.open('', '_blank');
+  try {
+    const {blob} = await buildFile('pdf', viewer.doc.name, viewer.doc.markdown);
+    const url = URL.createObjectURL(blob);
+    if (popup) popup.location.href = url; else location.href = url;
+    setTimeout(() => URL.revokeObjectURL(url), 120_000);
+  } catch (error) { popup?.close(); notify('No se pudo abrir el PDF: ' + (error.message || 'error desconocido') + '.'); }
 }
 $('#viewerClose').onclick = () => $('#docViewer').close();
-$('#docViewer').addEventListener('close', () => { viewer = null; $('#viewerBody').replaceChildren(); });
+$('#docViewer').addEventListener('close', () => { viewer = null; $('#viewerBody').replaceChildren(); $('#viewerThumbs').replaceChildren(); if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); });
 $('#docViewer').addEventListener('click', event => { if (event.target === event.currentTarget) event.currentTarget.close(); });
 $('#viewerZoomIn').onclick = () => viewerZoom(1);
 $('#viewerZoomOut').onclick = () => viewerZoom(-1);
-$('#viewerNext').onclick = () => viewerMove(1);
-$('#viewerPrev').onclick = () => viewerMove(-1);
+$('#viewerFit').onclick = () => { if (!viewer || viewer.view.kind !== 'pages') return; viewer.view.fitMode = viewer.view.fitMode === 'page' ? 'width' : 'page'; viewer.view.zoom = 1; $('#viewerZoomValue').textContent = '100%'; $('#viewerFit').title = viewer.view.fitMode === 'page' ? 'Ajustado a la página: pulsa para ajustar al ancho' : 'Ajustado al ancho: pulsa para ajustar a la página'; layoutViewer(); viewerGo(viewer.index); };
+$('#viewerNext').onclick = () => viewerGo((viewer?.index ?? 0) + 1);
+$('#viewerPrev').onclick = () => viewerGo((viewer?.index ?? 0) - 1);
+$('#viewerPageInput').onchange = event => { viewerGo((Number(event.target.value) || 1) - 1); $('#viewerBody').focus(); };
+$('#viewerPageInput').onkeydown = event => { if (event.key === 'Enter') event.target.blur(); event.stopPropagation(); };
+$('#viewerThumbsToggle').onclick = () => setThumbs(!(viewer?.thumbs));
+$('#viewerFull').onclick = () => void viewerFullscreen();
+$('#viewerOpen').onclick = () => void viewerOpenTab();
 $('#viewerDownload').onclick = event => viewer && downloadDocument(viewer.doc, event.currentTarget);
 $('#viewerBody').addEventListener('scroll', () => requestAnimationFrame(viewerPage), {passive:true});
 $('#docViewer').addEventListener('keydown', event => {
-  if (!viewer) return;
-  if (['ArrowRight', 'PageDown'].includes(event.key) && viewer.view.kind === 'deck') { event.preventDefault(); viewerMove(1); }
-  if (['ArrowLeft', 'PageUp'].includes(event.key) && viewer.view.kind === 'deck') { event.preventDefault(); viewerMove(-1); }
-  if ((event.key === '+' || event.key === '=') && viewer.view.kind !== 'deck') { event.preventDefault(); viewerZoom(1); }
-  if (event.key === '-' && viewer.view.kind !== 'deck') { event.preventDefault(); viewerZoom(-1); }
+  if (!viewer || event.target === $('#viewerPageInput')) return;
+  const deck = viewer.view.kind === 'deck';
+  const key = event.key;
+  const handled = () => event.preventDefault();
+  if (deck && ['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(key)) { handled(); viewerGo(viewer.index + 1); }
+  else if (deck && ['ArrowLeft', 'ArrowUp', 'PageUp'].includes(key)) { handled(); viewerGo(viewer.index - 1); }
+  else if (!deck && key === 'PageDown') { handled(); viewerGo(viewer.index + 1); }
+  else if (!deck && key === 'PageUp') { handled(); viewerGo(viewer.index - 1); }
+  else if (key === 'Home') { handled(); viewerGo(0); }
+  else if (key === 'End') { handled(); viewerGo(viewer.view.count - 1); }
+  else if (!deck && (key === '+' || key === '=')) { handled(); viewerZoom(1); }
+  else if (!deck && key === '-') { handled(); viewerZoom(-1); }
+  else if (!deck && key === '0') { handled(); viewerSetZoom(1); }
+  else if (key === 'f' || key === 'F') { handled(); void viewerFullscreen(); }
+  else if (key === 't' || key === 'T') { handled(); setThumbs(!viewer.thumbs); }
 });
+// Táctil: pellizco para ampliar, doble toque para alternar el zoom y deslizar para cambiar de diapositiva.
+(() => {
+  const body = $('#viewerBody');
+  let pinch = null, swipe = null, lastTap = 0;
+  const distance = touches => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+  body.addEventListener('touchstart', event => {
+    if (!viewer) return;
+    if (event.touches.length === 2 && viewer.view.kind !== 'deck') { pinch = {start:distance(event.touches), zoom:viewer.view.zoom, ratio:1}; swipe = null; }
+    else if (event.touches.length === 1) { swipe = {x:event.touches[0].clientX, y:event.touches[0].clientY, time:Date.now()}; }
+  }, {passive:true});
+  body.addEventListener('touchmove', event => {
+    if (pinch && event.touches.length === 2) {
+      event.preventDefault();
+      pinch.ratio = distance(event.touches) / pinch.start;
+      viewer.view.element.style.transformOrigin = '50% 0';
+      viewer.view.element.style.transform = 'scale(' + Math.max(0.4, Math.min(3, pinch.ratio)).toFixed(3) + ')';
+    }
+  }, {passive:false});
+  body.addEventListener('touchend', event => {
+    if (!viewer) return;
+    if (pinch) { const ratio = pinch.ratio, base = pinch.zoom; pinch = null; viewer.view.element.style.transform = ''; if (Math.abs(ratio - 1) > 0.04) viewerSetZoom(base * ratio); return; }
+    if (swipe && event.changedTouches.length === 1) {
+      const dx = event.changedTouches[0].clientX - swipe.x, dy = event.changedTouches[0].clientY - swipe.y;
+      const quick = Date.now() - swipe.time < 600;
+      if (viewer.view.kind === 'deck' && quick && Math.abs(dx) > 50 && Math.abs(dy) < 70) viewerGo(viewer.index + (dx < 0 ? 1 : -1));
+      else if (viewer.view.kind !== 'deck' && Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+        if (Date.now() - lastTap < 320) { viewerSetZoom(viewer.view.zoom > 1.2 ? 1 : 2); lastTap = 0; } else lastTap = Date.now();
+      }
+      swipe = null;
+    }
+  });
+})();
 let resizeFrame = null;
-new ResizeObserver(() => { if (!viewer || resizeFrame) return; resizeFrame = requestAnimationFrame(() => { resizeFrame = null; viewer?.view.resize($('#viewerBody').clientWidth); viewerPage(); }); }).observe($('#viewerBody'));
+new ResizeObserver(() => { if (!viewer || resizeFrame) return; resizeFrame = requestAnimationFrame(() => { resizeFrame = null; layoutViewer(); }); }).observe($('#viewerBody'));
+$('#docViewer').addEventListener('click', event => { const slide = event.target.closest?.('.pv-slide'); if (slide && viewer?.view.kind === 'deck') { const box = slide.getBoundingClientRect(); viewerGo(viewer.index + (event.clientX - box.left < box.width / 3 ? -1 : 1)); } });
 
 const statusLabels = {created:'Documento creado', updated:'Nueva versión', edited:'Cambios aplicados', 'edit-failed':'Cambios no aplicados'};
 // Una tarjeta por documento: descarga, resumen de la revisión local y acceso a la revisión con IA.

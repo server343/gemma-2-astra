@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { synthesizeSpeech, synthesizeAdvanced, advancedConfig, readsVerbatim, voiceConfig, resetServerVoice, serverVoiceModels } from './speech.js';
+import { synthesizeSpeech, synthesizeAdvanced, advancedConfig, readsVerbatim, voiceConfig, resetServerVoice, serverVoice } from './speech.js';
+import { voiceCatalog, createVoiceRouter } from './voice-router.js';
 import { createRouter, systemPrompt } from './router.js';
 import { createApi } from './netlify/lib/api.js';
 import { spokenText } from './public/voice/tts.js';
@@ -365,45 +366,136 @@ test('the speak endpoint routes Advanced Mode requests to the OpenRouter reader 
   delete process.env.OPENROUTER_API_KEY;
 });
 
-test('without a paid provider the server voice (OpenRouter) is the default, so Astra sounds the same in every browser', async () => {
+const speechReply = (model, status = 200) => status === 200 ? new Response(mp3(), {status, headers:{'content-type':'audio/mpeg'}}) : new Response(JSON.stringify({error:{message:'x'}}), {status, headers:{'content-type':'application/json'}});
+
+test('without a paid provider the server voice router is the default, so Astra sounds the same in every browser', async () => {
   const signal = new AbortController().signal;
   const env = {OPENROUTER_API_KEY:'or-key'};
   assert.deepEqual(voiceConfig(env), {neural:true, provider:'openrouter', voices:[{id:'astra', name:'Voz de Astra'}]});
   assert.equal(voiceConfig({...env, ASTRA_SERVER_VOICE:'off'}).neural, false);
+  assert.equal(voiceConfig({GROQ_API_KEY:'g'}).neural, false, 'Groq solo habla inglés: no basta para una voz en español');
   assert.equal(voiceConfig({...env, ADVANCED_VOICE:'off'}).neural, true, 'el Modo Avanzado y la voz del servidor son ajustes independientes');
   assert.equal(voiceConfig({...env, TTS_API_KEY:'k'}).provider, 'openai', 'un proveedor de pago tiene prioridad');
-  assert.deepEqual(serverVoiceModels({ADVANCED_VOICE_MODEL:'mi/modelo'}).slice(0, 2), ['mi/modelo', 'fish-audio/s3-pro:free']);
 
   resetServerVoice();
   const calls = [];
-  const ok = async (url, options) => { calls.push({url, body:JSON.parse(options.body), auth:options.headers.Authorization}); return new Response(mp3(), {status:200, headers:{'content-type':'audio/mpeg'}}); };
+  const ok = async (url, options) => { calls.push({url, body:JSON.parse(options.body), auth:options.headers.Authorization}); return speechReply(); };
   const first = await synthesizeSpeech({text:'Hola, ¿qué tal?', voice:'inventada', speed:5}, signal, ok, env);
   assert.deepEqual([first.type, first.audio.length], ['audio/mpeg', 400]);
   assert.deepEqual([calls[0].url, calls[0].body.model, calls[0].body.input, calls[0].body.speed, calls[0].auth], ['https://openrouter.ai/api/v1/audio/speech', 'fish-audio/s3-pro:free', 'Hola, ¿qué tal?', 1.2, 'Bearer or-key']);
-  // La misma frase no vuelve a pedirse al proveedor (caché): menos latencia y menos cuota.
-  const again = await synthesizeSpeech({text:'Hola, ¿qué tal?', speed:5}, signal, ok, env);
-  assert.equal(again.cached, true);
-  assert.equal(calls.length, 1);
-  await synthesizeSpeech({text:'Otra frase distinta.'}, signal, ok, env);
-  assert.equal(calls.length, 2);
+  await assert.rejects(() => synthesizeSpeech({text:''}, signal, ok, env), {status:400});
+  await assert.rejects(() => synthesizeSpeech({text:'hola'}, signal, ok, {}), {status:503});
+  resetServerVoice();
 });
 
-test('the server voice falls over to the next model when one is rate-limited or down, and only then reports the error', async () => {
+test('the voice catalog is large, well-formed and routes by tier, language and policy', () => {
+  assert.ok(voiceCatalog.length >= 14);
+  assert.equal(new Set(voiceCatalog.map(route => route.id)).size, voiceCatalog.length, 'ids únicos');
+  for (const route of voiceCatalog) assert.ok(route.model && route.label && ['free', 'cheap', 'premium'].includes(route.tier) && route.provider.base.startsWith('https://') && route.languages, route.id);
+  const router = createVoiceRouter();
+  const env = {OPENROUTER_API_KEY:'k', GROQ_API_KEY:'g'};
+  const spanish = router.plan(env, 'es');
+  assert.deepEqual(spanish.slice(0, 3), ['or-fish-s3-free', 'or-fish-s21-free', 'or-heygen-free'], 'primero las gratuitas');
+  assert.ok(!spanish.includes('groq-orpheus') && !spanish.includes('or-voxtral'), 'Groq no habla español y premium está desactivado por defecto');
+  assert.ok(spanish.includes('or-kokoro') && spanish.includes('or-gemini-38'));
+  assert.ok(router.plan(env, 'en').includes('groq-orpheus'));
+  assert.deepEqual(router.plan({...env, ASTRA_VOICE_PAID:'off'}, 'es'), ['or-fish-s3-free', 'or-fish-s21-free', 'or-heygen-free']);
+  assert.ok(router.plan({...env, ASTRA_VOICE_PAID:'premium'}, 'es').includes('or-eleven-flash'));
+  assert.deepEqual(router.plan({}, 'es'), [], 'sin claves no hay rutas');
+  assert.equal(router.plan({...env, ASTRA_VOICE_DISABLE:'or-kokoro'}, 'es').includes('or-kokoro'), false);
+  assert.equal(router.plan({OPENROUTER_API_KEY:'k', ADVANCED_VOICE_MODEL:'mi/modelo'}, 'es')[0], 'custom');
+  assert.equal(router.plan({OPENROUTER_API_KEY:'k', ADVANCED_VOICE_MODEL:'fish-audio/s3-pro:free'}, 'es')[0], 'or-fish-s3-free', 'un modelo del catálogo no se duplica');
+});
+
+test('the router fails over by cause: rate limits, daily free quota, missing credit, broken models and invalid audio', async () => {
   const signal = new AbortController().signal;
   const env = {OPENROUTER_API_KEY:'or-key'};
-  resetServerVoice();
+  let clock = 1_000_000;
+  const logs = [];
+  const router = createVoiceRouter({now:() => clock, log:message => logs.push(message)});
   const used = [];
-  const flaky = async (url, options) => { const model = JSON.parse(options.body).model; used.push(model); return model === 'fish-audio/s3-pro:free' ? new Response('', {status:429}) : new Response(mp3(), {status:200, headers:{'content-type':'audio/mpeg'}}); };
-  const result = await synthesizeSpeech({text:'Primera frase de prueba.'}, signal, flaky, env);
+  const respond = rules => async (url, options) => { const model = JSON.parse(options.body).model; used.push(model); const rule = rules[model] ?? rules.default ?? 200; return typeof rule === 'function' ? rule() : speechReply(model, rule); };
+
+  // 1) Un límite por minuto en el primer modelo pasa al segundo y se aparta solo ese modelo.
+  let result = await router.synthesize({text:'Primera frase.'}, signal, {env, request:respond({'fish-audio/s3-pro:free':429})});
+  assert.equal(result.route, 'or-fish-s21-free');
+  used.length = 0;
+  result = await router.synthesize({text:'Segunda frase.'}, signal, {env, request:respond({})});
+  assert.deepEqual([used, result.route], [['fish-audio/s2.1-pro-free:free'], 'or-fish-s21-free'], 'se mantiene la voz que funciona');
+  clock += 60_000;
+  assert.equal(router.status(env).find(item => item.id === 'or-fish-s3-free').state, 'ready', 'tras la pausa vuelve a estar disponible');
+
+  // 2) Límite diario de modelos gratuitos: se saltan todas las gratuitas y se pasa a las económicas.
+  router.reset(); used.length = 0;
+  const daily = () => new Response(JSON.stringify({error:{message:'Rate limit exceeded: free-models-per-day'}}), {status:429, headers:{'content-type':'application/json', 'x-ratelimit-reset':String(clock + 5 * 3_600_000)}});
+  const withDaily = respond({'fish-audio/s3-pro:free':daily, 'fish-audio/s2.1-pro-free:free':daily, 'heygen/heygen-voice-1-turbo:free':daily});
+  result = await router.synthesize({text:'Frase con cuota diaria agotada.'}, signal, {env, request:withDaily});
+  assert.equal(result.route, 'or-kokoro');
+  assert.deepEqual(used, ['fish-audio/s3-pro:free', 'hexgrad/kokoro-82m'], 'tras el primer aviso diario no se prueban las demás gratuitas');
+  assert.match(logs.at(-1), /límite diario/);
+  assert.equal(router.status(env).find(item => item.id === 'or-heygen-free').reason, 'límite diario de modelos gratuitos');
+  used.length = 0;
+  await router.synthesize({text:'Otra frase.'}, signal, {env, request:withDaily});
+  assert.deepEqual(used, ['hexgrad/kokoro-82m']);
+
+  // 3) Sin saldo (402): se apartan todas las de pago y, si no queda nada, se informa del error.
+  router.reset(); used.length = 0;
+  await assert.rejects(() => router.synthesize({text:'Sin saldo.'}, signal, {env, request:respond({default:402})}), {status:503});
+  assert.equal(router.status(env).filter(item => item.reason === 'sin saldo en la cuenta').length >= 1, true);
+  const before = used.length;
+  await assert.rejects(() => router.synthesize({text:'Sin saldo otra vez.'}, signal, {env, request:respond({default:402})}));
+  assert.ok(used.length - before < before, 'no se reintenta cada modelo sin saldo');
+
+  // 4) Todas limitadas: 429; modelo caído y audio inválido: pasa al siguiente.
+  router.reset();
+  await assert.rejects(() => router.synthesize({text:'Todo limitado.'}, signal, {env, request:respond({default:429})}), {status:429});
+  router.reset(); used.length = 0;
+  result = await router.synthesize({text:'Modelo caído.'}, signal, {env, request:respond({'fish-audio/s3-pro:free':500, 'fish-audio/s2.1-pro-free:free':() => new Response(new Uint8Array(10)), 'heygen/heygen-voice-1-turbo:free':() => new Response('{"error":1}', {headers:{'content-type':'application/json'}})})});
+  assert.equal(result.route, 'or-kokoro');
+  router.reset();
+  await assert.rejects(() => router.synthesize({text:'Red caída.'}, signal, {env, request:async () => { throw new Error('red'); }}), {status:503});
+});
+
+test('the router retries without a voice the model rejects, caps paid spending and routes English to Groq', async () => {
+  const signal = new AbortController().signal;
+  const env = {OPENROUTER_API_KEY:'or-key', GROQ_API_KEY:'g-key', ASTRA_VOICE_PAID:'cheap', ASTRA_VOICE_BUDGET_CHARS:'40'};
+  const router = createVoiceRouter();
+  const bodies = [];
+  // Solo las rutas de pago responden: las gratuitas están limitadas.
+  const request = async (url, options) => {
+    const body = JSON.parse(options.body); bodies.push({url, body});
+    if (body.model.endsWith(':free')) return speechReply(body.model, 429);
+    if (body.model === 'hexgrad/kokoro-82m' && body.voice) return speechReply(body.model, 400);
+    return speechReply(body.model);
+  };
+  const first = await router.synthesize({text:'Hola, ¿qué tal estás hoy?'}, signal, {env, request});
+  assert.equal(first.route, 'or-kokoro');
+  const kokoro = bodies.filter(item => item.body.model === 'hexgrad/kokoro-82m');
+  assert.deepEqual([kokoro[0].body.voice, kokoro[1].body.voice], ['ef_dora', undefined], 'se reintenta sin voz y se recuerda');
+  bodies.length = 0;
+  await router.synthesize({text:'Otra frase.'}, signal, {env, request});
+  assert.deepEqual(bodies.map(item => item.body.voice), [undefined], 'ya no se envía la voz rechazada');
+  // Tope diario de gasto: 40 caracteres.
+  await assert.rejects(() => router.synthesize({text:'Esta frase supera el tope diario de gasto configurado.'}, signal, {env, request}), {status:503});
+  // Inglés: Groq (OpenAI-compatible) entra en el plan.
+  router.reset(); bodies.length = 0;
+  const english = await router.synthesize({text:'This is a short English sentence that Astra should read with a proper English voice today.'}, signal, {env:{GROQ_API_KEY:'g-key'}, request});
+  assert.equal(english.route, 'groq-orpheus');
+  assert.deepEqual([bodies[0].url, bodies[0].body.voice], ['https://api.groq.com/openai/v1/audio/speech', 'hannah']);
+});
+
+test('a configured paid provider has priority and the router is its safety net', async () => {
+  const signal = new AbortController().signal;
+  resetServerVoice();
+  const env = {TTS_API_KEY:'openai-key', OPENROUTER_API_KEY:'or-key'};
+  const urls = [];
+  const failingOpenAI = async url => { urls.push(url); return url.includes('openrouter') ? speechReply() : new Response('', {status:500}); };
+  const result = await synthesizeSpeech({text:'Hola de nuevo.'}, signal, failingOpenAI, env);
   assert.equal(result.audio.length, 400);
-  assert.deepEqual(used, ['fish-audio/s3-pro:free', 'fish-audio/s2.1-pro-free:free']);
-  await synthesizeSpeech({text:'Segunda frase de prueba.'}, signal, flaky, env);
-  assert.deepEqual(used.slice(2), ['fish-audio/s2.1-pro-free:free'], 'el modelo limitado se aparta un rato en vez de reintentarlo cada frase');
-  resetServerVoice();
-  await assert.rejects(() => synthesizeSpeech({text:'Todo limitado.'}, signal, async () => new Response('', {status:429}), env), {status:429});
-  resetServerVoice();
-  await assert.rejects(() => synthesizeSpeech({text:'Todo caído.'}, signal, async () => { throw new Error('red'); }, env), {status:503});
-  resetServerVoice();
-  await assert.rejects(() => synthesizeSpeech({text:'Audio corrupto.'}, signal, async () => new Response(new Uint8Array(10)), env), {status:503});
+  assert.ok(urls[0].startsWith('https://api.openai.com') && urls.at(-1).startsWith('https://openrouter.ai'));
+  urls.length = 0;
+  await assert.rejects(() => synthesizeSpeech({text:'Hola de nuevo.'}, signal, async url => { urls.push(url); return new Response('', {status:500}); }, {TTS_API_KEY:'k'}), {status:503});
+  assert.equal(urls.length, 1, 'sin OpenRouter no hay respaldo');
+  assert.ok(Array.isArray(serverVoice.status({OPENROUTER_API_KEY:'k'})));
   resetServerVoice();
 });

@@ -1,3 +1,6 @@
+import { createVoiceRouter } from './voice-router.js';
+export const serverVoice = createVoiceRouter({log:message => console.warn('[Astra] Voz: ' + message)});
+export const resetServerVoice = () => serverVoice.reset();
 // The browser never receives provider credentials. Audio is forwarded, not stored.
 export async function transcribeAudio(data, signal, request = fetch) {
   const fail = (status,message) => Object.assign(new Error(message),{status});
@@ -53,14 +56,14 @@ export function voiceConfig(env = process.env) {
     const voices = [wanted, ...openaiVoices.filter(voice => voice !== wanted)].map(id => ({id, name:id[0].toUpperCase() + id.slice(1)}));
     return {neural:true, provider:'openai', model, voices};
   }
-  // Sin proveedor de pago: la voz de Astra la genera el servidor con los modelos de voz gratuitos de OpenRouter, de modo que suena
+  // Sin proveedor de pago: la voz de Astra la genera el servidor eligiendo entre una lista de modelos de voz (voice-router.js), de modo que suena
   // igual en cualquier navegador (Edge, Chrome, Samsung Internet, Safari…) y no depende de las voces del dispositivo.
-  if (env.OPENROUTER_API_KEY && env.ASTRA_SERVER_VOICE !== 'off') return {neural:true, provider:'openrouter', voices:[{id:'astra', name:'Voz de Astra'}]};
+  if (env.ASTRA_SERVER_VOICE !== 'off' && serverVoice.hasRoute(env, 'es')) return {neural:true, provider:'openrouter', voices:[{id:'astra', name:'Voz de Astra'}]};
   return {neural:false, provider:null, voices:[]};
 }
 
 const styleInstructions = 'Habla en español como una persona real en una conversación: tono cálido, cercano y seguro, ritmo natural con pausas breves, entonación variada, sin sonar a locutor ni a lectura. Pronuncia con naturalidad las cifras y las siglas.';
-export async function synthesizeSpeech(data, signal, request = fetch, env = process.env) {
+async function premiumSpeech(data, signal, request, env) {
   const fail = (status, message) => Object.assign(new Error(message), {status});
   const config = voiceConfig(env);
   if (!config.neural) throw fail(503, 'La voz natural no está configurada en el servidor.');
@@ -69,7 +72,6 @@ export async function synthesizeSpeech(data, signal, request = fetch, env = proc
   const voice = config.voices.find(item => item.id === data?.voice)?.id || config.voices[0].id;
   const speed = Number.isFinite(Number(data?.speed)) ? Math.min(1.2, Math.max(0.8, Number(data.speed))) : 1;
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
-  if (config.provider === 'openrouter') return synthesizeServerVoice({text, speed}, signal, request, env);
   let response;
   if (config.provider === 'elevenlabs') {
     const model = env.ELEVENLABS_MODEL || 'eleven_flash_v2_5';
@@ -115,52 +117,28 @@ export async function synthesizeSpeech(data, signal, request = fetch, env = proc
   return {audio, type:response.headers.get('content-type')?.split(';')[0] || 'audio/mpeg'};
 }
 
-// ---------- Voz de Astra del servidor (OpenRouter): cadena de modelos de voz con respaldo y caché ----------
-// Se usa el primer modelo que responda; si falla (límite de uso o caída) se aparta un rato y se prueba el siguiente, de forma que
-// casi siempre se oye la misma voz y, si no, otra voz natural en lugar de la voz robótica del dispositivo.
-const fallbackModels = ['fish-audio/s3-pro:free', 'fish-audio/s2.1-pro-free:free', 'bytedance-seed/seed-audio-1-5'];
-export const serverVoiceModels = (env = process.env) => [...new Set([env.ADVANCED_VOICE_MODEL, ...fallbackModels].filter(Boolean))];
-const modelDown = new Map(); // modelo -> instante hasta el que se evita
-const audioCache = new Map(); // clave -> {audio, type}; el orden de inserción hace de LRU
-let cacheBytes = 0;
-const cacheLimit = 40_000_000;
-const rememberAudio = (key, value) => {
-  if (audioCache.has(key)) { cacheBytes -= audioCache.get(key).audio.length; audioCache.delete(key); }
-  audioCache.set(key, value); cacheBytes += value.audio.length;
-  for (const [oldest, item] of audioCache) { if (cacheBytes <= cacheLimit) break; cacheBytes -= item.audio.length; audioCache.delete(oldest); }
-};
-export const resetServerVoice = () => { modelDown.clear(); audioCache.clear(); cacheBytes = 0; };
-
-async function synthesizeServerVoice({text, speed}, signal, request, env, now = Date.now) {
+// Voz de Astra: primero el proveedor de pago configurado (si lo hay) y, si falla o no existe, el enrutador de modelos de voz.
+export async function synthesizeSpeech(data, signal, request = fetch, env = process.env) {
   const fail = (status, message) => Object.assign(new Error(message), {status});
-  const key = [text, speed, env.ADVANCED_VOICE_NAME || '', serverVoiceModels(env)[0]].join('\u0000');
-  const cached = audioCache.get(key);
-  if (cached) { audioCache.delete(key); audioCache.set(key, cached); return {...cached, cached:true}; }
-  const headers = {Authorization:'Bearer ' + env.OPENROUTER_API_KEY, 'Content-Type':'application/json', 'X-Title':'Gemma 2.1-Astra'};
-  let limited = false;
-  for (const model of serverVoiceModels(env)) {
-    if ((modelDown.get(model) || 0) > now()) { continue; }
-    signal.throwIfAborted();
-    try {
-      const response = await request('https://openrouter.ai/api/v1/audio/speech', {method:'POST', signal:AbortSignal.any([signal, AbortSignal.timeout(25_000)]), headers,
-        body:JSON.stringify({model, input:text, response_format:'mp3', ...(env.ADVANCED_VOICE_NAME && {voice:env.ADVANCED_VOICE_NAME}), ...(speed !== 1 && {speed})})});
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
-        if (response.status === 429) limited = true;
-        modelDown.set(model, now() + (response.status === 429 ? 45_000 : 120_000));
-        continue;
-      }
-      const audio = new Uint8Array(await response.arrayBuffer());
-      if (audio.length < 200 || audio.length > 3_000_000) { modelDown.set(model, now() + 30_000); continue; }
-      const result = {audio, type:response.headers.get('content-type')?.split(';')[0] || 'audio/mpeg'};
-      rememberAudio(key, result);
-      return result;
-    } catch (error) {
-      if (signal.aborted) throw error;
-      modelDown.set(model, now() + 30_000);
+  const config = voiceConfig(env);
+  if (!config.neural) throw fail(503, 'La voz natural no está configurada en el servidor.');
+  const text = typeof data?.text === 'string' ? data.text.replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
+  if (!text || text.length > 600) throw fail(400, 'El texto para la voz debe tener entre 1 y 600 caracteres.');
+  const speed = Number.isFinite(Number(data?.speed)) ? Math.min(1.2, Math.max(0.8, Number(data.speed))) : 1;
+  if (config.provider !== 'openrouter') {
+    try { return await premiumSpeech({...data, text, speed}, signal, request, env); }
+    catch (error) {
+      if (signal.aborted || error.status === 400 || !serverVoice.hasRoute(env, 'es')) throw error;
+      console.warn('[Astra] Voz: el proveedor configurado ha fallado (' + (error.status || 'red') + '); se usa el enrutador de modelos.');
     }
   }
-  throw fail(limited ? 429 : 503, limited ? 'La voz ha alcanzado su límite de uso. Espera un momento.' : 'La voz natural no está disponible en este momento.');
+  // Los modelos conversacionales con salida de audio se usan solo para leer el texto, con la verificación del Modo Avanzado.
+  const chatAudio = ({text:input, model, voice, speed:rate}, abort) => { speechModes.set(model, 'chat'); return synthesizeAdvanced({text:input, speed:rate}, abort, request, {...env, ADVANCED_VOICE_MODEL:model, ADVANCED_VOICE_NAME:voice}); };
+  try { return await serverVoice.synthesize({text, speed}, signal, {request, env, chatAudio}); }
+  catch (error) {
+    if (signal.aborted) throw error;
+    throw fail(error.status === 429 ? 429 : 503, error.status === 429 ? 'La voz ha alcanzado su límite de uso. Espera un momento.' : 'La voz natural no está disponible en este momento.');
+  }
 }
 
 // ---------- Modo Avanzado (Beta): una IA de voz de OpenRouter lee en voz alta el texto de la IA que redacta ----------

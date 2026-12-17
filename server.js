@@ -1,7 +1,7 @@
 import { accountApi, requireUser, checkChatLimit } from './accounts.js';
 import { createRouter } from './router.js';
 import { chatStream } from './completion-stream.js';
-import { transcribeAudio, synthesizeSpeech, synthesizeAdvanced, voiceConfig, advancedConfig } from './speech.js';
+import { transcribeAudio, synthesizeSpeech, synthesizeAdvanced, voiceConfig, advancedConfig, serverVoice } from './speech.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import http from 'node:http';
@@ -120,6 +120,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/chat' && req.method === 'POST') { return await chat(req, res, requireUser(req)); }
     if (url.pathname === '/api/voice' && req.method === 'GET') { const {neural, provider, voices} = voiceConfig(); const {available, model} = advancedConfig(); return json(res, 200, {neural, provider, voices, advanced:{available, model}}); }
+    // Diagnóstico del enrutador de voz (solo con sesión iniciada): qué modelos están listos y por qué otros están en pausa.
+    if (url.pathname === '/api/voice/status' && req.method === 'GET') { requireUser(req); return json(res, 200, {provider:voiceConfig().provider, routes:serverVoice.status()}); }
     if (url.pathname === '/api/speak' && req.method === 'POST') {
       if (!allowedOrigin(req)) throw problem(403,'Origen no permitido.');
       const user = requireUser(req);

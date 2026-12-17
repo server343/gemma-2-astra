@@ -477,6 +477,10 @@ test('the router retries without a voice the model rejects, caps paid spending a
   assert.deepEqual(bodies.map(item => item.body.voice), [undefined], 'ya no se envía la voz rechazada');
   // Tope diario de gasto: 40 caracteres.
   await assert.rejects(() => router.synthesize({text:'Esta frase supera el tope diario de gasto configurado.'}, signal, {env, request}), {status:503});
+  // Sin saldo en OpenRouter no bloquea a Groq: el saldo es de cada cuenta de proveedor.
+  const isolated = createVoiceRouter();
+  await assert.rejects(() => isolated.synthesize({text:'Sin saldo en OpenRouter.'}, signal, {env:{OPENROUTER_API_KEY:'k', GROQ_API_KEY:'g'}, request:async () => speechReply('x', 402)}));
+  assert.equal(isolated.status({OPENROUTER_API_KEY:'k', GROQ_API_KEY:'g'}).find(item => item.id === 'groq-orpheus').state, 'ready');
   // Inglés: Groq (OpenAI-compatible) entra en el plan.
   router.reset(); bodies.length = 0;
   const english = await router.synthesize({text:'This is a short English sentence that Astra should read with a proper English voice today.'}, signal, {env:{GROQ_API_KEY:'g-key'}, request});

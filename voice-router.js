@@ -47,7 +47,9 @@ const minute = 60_000, hour = 3_600_000;
 
 export function createVoiceRouter({catalog = voiceCatalog, now = Date.now, log = () => {}} = {}) {
   const health = new Map(); // id de ruta -> {downUntil, reason, ok, fail, ms, lastOk, voiceRejected}
-  const blocks = {free:0, paid:0}; // bloqueos por cuenta: límite diario gratuito / falta de saldo
+  const blocks = new Map(); // «proveedor:free» / «proveedor:paid» -> instante hasta el que la cuenta está bloqueada (límite diario gratuito / falta de saldo)
+  const blockKey = route => route.provider.id + (route.tier === 'free' ? ':free' : ':paid');
+  const blockedUntil = route => blocks.get(blockKey(route)) || 0;
   let preferred = null, spent = {day:'', chars:0};
   const state = route => { let item = health.get(route.id); if (!item) health.set(route.id, item = {downUntil:0, reason:'', ok:0, fail:0, ms:0, lastOk:0, voiceRejected:false}); return item; };
   const today = () => new Date(now()).toISOString().slice(0, 10);
@@ -68,8 +70,8 @@ export function createVoiceRouter({catalog = voiceCatalog, now = Date.now, log =
   function blockedReason(route, env, size = 0) {
     const item = state(route);
     if (item.downUntil > now()) return item.reason || 'en pausa';
-    if (route.tier === 'free' && blocks.free > now()) return 'límite diario de modelos gratuitos';
-    if (route.tier !== 'free' && blocks.paid > now()) return 'sin saldo en la cuenta';
+    if (route.tier === 'free' && blockedUntil(route) > now()) return 'límite diario de modelos gratuitos';
+    if (route.tier !== 'free' && blockedUntil(route) > now()) return 'sin saldo en la cuenta';
     if (route.tier !== 'free' && usedToday() + size > budget(env)) return 'tope diario de gasto alcanzado';
     return '';
   }
@@ -113,10 +115,10 @@ export function createVoiceRouter({catalog = voiceCatalog, now = Date.now, log =
   function classify(route, error) {
     const text = (error.detail || '') + ' ' + (error.message || '');
     if (error.status === 429) {
-      if (route.tier === 'free' && /per-day|daily|diari/i.test(text)) { blocks.free = Math.max(blocks.free, error.reset || now() + hour); return {limited:true, note:'límite diario de modelos gratuitos'}; }
+      if (route.tier === 'free' && /per-day|daily|diari/i.test(text)) { blocks.set(blockKey(route), Math.max(blockedUntil(route), error.reset || now() + hour)); return {limited:true, note:'límite diario de modelos gratuitos'}; }
       mark(route, error.retryAfter || 45, 'límite de uso'); return {limited:true, note:'límite de uso'};
     }
-    if (error.status === 402) { blocks.paid = now() + 30 * minute; mark(route, 1800, 'sin saldo'); return {note:'sin saldo'}; }
+    if (error.status === 402) { blocks.set(blockKey(route), now() + 30 * minute); mark(route, 1800, 'sin saldo'); return {note:'sin saldo'}; }
     if ([401, 403].includes(error.status)) { mark(route, 1800, 'clave rechazada'); return {note:'clave rechazada'}; }
     if ([400, 404, 405, 415, 422].includes(error.status) || error.permanent) { mark(route, 1800, 'modelo no compatible'); return {note:'modelo no compatible'}; }
     if (error.invalid) { mark(route, 120, 'audio no válido'); return {note:'audio no válido'}; }
@@ -158,10 +160,10 @@ export function createVoiceRouter({catalog = voiceCatalog, now = Date.now, log =
       const configured = Boolean(env[route.provider.key]);
       const permitted = allows(policy, route.tier);
       const reason = !configured ? 'sin clave de ' + route.provider.id : !permitted ? 'desactivada por ASTRA_VOICE_PAID' : blockedReason(route, env);
-      return {id:route.id, provider:route.provider.id, model:route.model, label:route.label, tier:route.tier, languages:route.languages, state:reason ? 'inactive' : 'ready', reason, preferred:preferred === route.id, ok:item.ok, failures:item.fail, avgMs:Math.round(item.ms), retryInSeconds:Math.max(0, Math.ceil((Math.max(item.downUntil, route.tier === 'free' ? blocks.free : blocks.paid) - now()) / 1000))};
+      return {id:route.id, provider:route.provider.id, model:route.model, label:route.label, tier:route.tier, languages:route.languages, state:reason ? 'inactive' : 'ready', reason, preferred:preferred === route.id, ok:item.ok, failures:item.fail, avgMs:Math.round(item.ms), retryInSeconds:reason && configured && permitted ? Math.max(0, Math.ceil((Math.max(item.downUntil, blockedUntil(route)) - now()) / 1000)) : 0};
     });
   }
   const hasRoute = (env = process.env, lang = 'es') => eligible(env, lang).length > 0;
-  const reset = () => { health.clear(); blocks.free = blocks.paid = 0; preferred = null; spent = {day:'', chars:0}; };
+  const reset = () => { health.clear(); blocks.clear(); preferred = null; spent = {day:'', chars:0}; };
   return {synthesize, status, hasRoute, reset, plan:(env, lang = 'es') => plan(env, lang).map(route => route.id)};
 }
